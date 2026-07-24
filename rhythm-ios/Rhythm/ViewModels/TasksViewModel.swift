@@ -94,7 +94,7 @@ final class TasksViewModel {
     func addTask(
         title: String,
         estimatedMinutes: Int,
-        deadline: Date,
+        deadline: Date?,
         priority: TaskPriority,
         openingAction: String? = nil,
         notes: String? = nil

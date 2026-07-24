@@ -15,6 +15,7 @@ struct AddTaskSheet: View {
     // Form state
     @State private var title: String = ""
     @State private var estimatedMinutes: Int = 30
+    @State private var hasDueDate: Bool = false
     @State private var dueAt: Date = Date().addingTimeInterval(86400) // Tomorrow
     @State private var priority: TaskPriority = .normal
     @State private var openingAction: String = ""
@@ -45,12 +46,12 @@ struct AddTaskSheet: View {
                         
                         // Estimate time
                         estimateSection
-                        
-                        // Due at
-                        dueAtSection
-                        
+
                         // Priority
                         prioritySection
+
+                        // Due at (optional)
+                        dueAtSection
                         
                         // First step (optional)
                         firstStepSection
@@ -161,20 +162,51 @@ struct AddTaskSheet: View {
     
     private var dueAtSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionLabel("Due At", icon: "calendar", required: true)
-            
-            DatePicker(
-                "",
-                selection: $dueAt,
-                in: Date()...,
-                displayedComponents: [.date, .hourAndMinute]
-            )
-            .datePickerStyle(.compact)
-            .labelsHidden()
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.rhythmCard(for: colorScheme))
-            .swissSurface()
+            sectionLabel("Due At", icon: "calendar", required: false)
+
+            if hasDueDate {
+                HStack {
+                    DatePicker(
+                        "",
+                        selection: $dueAt,
+                        in: Date()...,
+                        displayedComponents: [.date, .hourAndMinute]
+                    )
+                    .datePickerStyle(.compact)
+                    .labelsHidden()
+
+                    Spacer()
+
+                    Button {
+                        hasDueDate = false
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundColor(.rhythmTextMuted)
+                            .font(.body)
+                    }
+                }
+                .padding()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.rhythmCard(for: colorScheme))
+                .swissSurface()
+            } else {
+                Button {
+                    dueAt = Date().addingTimeInterval(86400)
+                    hasDueDate = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "plus.circle")
+                            .font(.body)
+                        Text("Add a due date")
+                            .font(.body)
+                    }
+                    .foregroundColor(.rhythmTextMuted)
+                    .padding()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.rhythmCard(for: colorScheme))
+                    .swissSurface()
+                }
+            }
         }
     }
     
@@ -301,7 +333,7 @@ struct AddTaskSheet: View {
         viewModel.addTask(
             title: trimmedTitle,
             estimatedMinutes: estimatedMinutes,
-            deadline: dueAt,
+            deadline: hasDueDate ? dueAt : nil,
             priority: priority,
             openingAction: openingAction.isEmpty ? nil : openingAction,
             notes: notes.isEmpty ? nil : notes
