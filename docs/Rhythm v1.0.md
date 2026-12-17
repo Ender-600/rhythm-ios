@@ -60,7 +60,7 @@ flowchart TD
 ```
 
 1. [RhythmApp](../rhythm-ios/Rhythm/RhythmApp.swift) 创建 SwiftData 容器与 [BuddyStore](../rhythm-ios/Rhythm/Views/Buddy/BuddyStore.swift)。[MainTabView](../rhythm-ios/Rhythm/Views/MainTabView.swift) 用同一个会话连接首页、录入、日历、专注、随记和设置。
-2. [BuddyCaptureView](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureView.swift) 通过 [LLMService](../rhythm-ios/Rhythm/Services/LLMService.swift) 发送输入文本、时区及最多 20 条未完成且非日历条目的本机任务摘要。语音转写依赖系统权限和识别可用性。「先放入待安排」跳过解析。
+2. [BuddyCaptureView](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureView.swift) 通过 [LLMService](../rhythm-ios/Rhythm/Services/LLMService.swift) 发送输入文本、时区与参考时间。[Context Builder](../rhythm-ios/Rhythm/Services/ContextBuilder.swift) 对普通新建请求不附带任务。需要操作已有任务时，先筛选标题、动作和时间相关候选，最多发送 20 条未完成任务的标题、状态、优先级和起止时间，不含本机 ID、外部日历条目或随记。语音转写依赖系统权限和识别可用性。「先放入待安排」跳过解析。
 3. [FastAPI](../rhythm-backend/app/main.py) 提供 `GET /health` 和 `POST /api/v1/parse`。[解析器](../rhythm-backend/app/llm_client.py) 调用兼容 OpenAI 的模型或走后端规则，按[响应结构](../rhythm-backend/app/models.py)返回 `create_tasks`、`update_tasks`、`confidence` 和 `source`。新版服务验证时区、参考时刻、允许窗口和时长，限制最多 20 条摘要。服务未配置模型时使用[时间规则](../rhythm-backend/app/time_intent.py)。模型响应无效时返回 502，客户端可优先采用 [BuddyLocalParser](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyLocalParser.swift)。
 4. [BuddyCaptureDraft](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureDraft.swift) 保存可编辑副本。指代不清时请用户选对象，提交前复查目标状态及同批任务冲突。删除逐项确认，开始和继续走专注页。模型输出没有直接写入日历的权限。
 
@@ -124,7 +124,7 @@ flowchart TD
 | 模块 | 现有基础 | v1.0 的职责与边界 |
 | --- | --- | --- |
 | Memory | `BuddyNote` 与一项通用休息设置 | 区分当下状态、原话和已确认偏好，保留来源、用途和失效条件 |
-| Context Builder | 录入、排程、首页各自读取任务 | 依据同一时刻的事实，按解析、排程、问候三种用途生成只读快照 |
+| Context Builder | 解析请求已按意图筛选，见[上下文测试](../rhythm-ios/RhythmTests/ContextBuilderTests.swift) | 依据同一时刻的事实，按解析、排程、问候三种用途生成只读快照 |
 | AutoPlan | `AutoPlanEngine` 与 `BuddyAvailability` | 共用约束，返回前后差异、理由和排不下的项，计算过程不写库 |
 | Proactive Policy | 首页与结束通知各自判断 | 统一决定静默、稍后再评估、首页展示或有条件通知 |
 | Feedback Loop | `EventLog`、`TaskScheduleChange` 和实际时长 | 关联决策与结果，分别更新时长统计、偏好候选和问候历史 |

@@ -1,0 +1,58 @@
+import Foundation
+
+/// The only type of task data that can cross the parsing boundary.
+/// IDs, notes, learned preferences, calendar appointments and history stay local.
+struct ParseIntentTaskContext: Encodable, Equatable {
+    let title: String
+    let status: String
+    let priority: String
+    let windowStart: String?
+    let windowEnd: String?
+
+    enum CodingKeys: String, CodingKey {
+        case title, status, priority
+        case windowStart = "window_start"
+        case windowEnd = "window_end"
+    }
+}
+
+enum ContextBuilder {
+    static func parse(_ utterance: String, tasks: [RhythmTask], now: Date,
+                      calendar: Calendar = .current) -> [ParseIntentTaskContext] {
+        let text = utterance.lowercased()
+        let actions = ["开始","完成","跳过","删除","取消","暂停","继续","推迟","延后","延迟","往后","向后","改到","改成","改期","移到","挪到","做完","恢复","停止","下一项","刚才","刚刚","上一个","这件","那个"]
+        let englishAction = #"\b(done|complete[d]?|finish(ed)?|start|resume|skip|snooze|pause|move|delete|reschedule|cancel|next|it)\b"#
+        guard actions.contains(where: text.contains) ||
+                text.range(of: englishAction, options: .regularExpression) != nil else { return [] }
+
+        let candidates = tasks.filter { !$0.buddyCalendarEntry && $0.status != .done && !$0.title.isEmpty }
+        let named = candidates.filter { text.contains($0.title.lowercased()) }
+        let pool: [RhythmTask]
+        if !named.isEmpty {
+            pool = named
+        } else if ["下一项","下一个","next"].contains(where: text.contains) {
+            pool = candidates.filter { ($0.windowStart ?? .distantPast) >= now }
+        } else if ["暂停","继续","pause","resume"].contains(where: text.contains) {
+            pool = candidates.filter { $0.status == .inProgress }
+        } else {
+            // A time after a move verb describes the destination, not necessarily the source.
+            let source = text.components(separatedBy: "改到").first ?? text
+            if source.contains("今天") || source.contains("today") {
+                pool = candidates.filter { $0.windowStart.map { calendar.isDate($0, inSameDayAs: now) } ?? false }
+            } else {
+                pool = candidates
+            }
+        }
+        let formatter = ISO8601DateFormatter()
+        return pool.sorted { lhs, rhs in
+            let a = lhs.windowStart.map { abs($0.timeIntervalSince(now)) } ?? .infinity
+            let b = rhs.windowStart.map { abs($0.timeIntervalSince(now)) } ?? .infinity
+            if a != b { return a < b }
+            return lhs.id.uuidString < rhs.id.uuidString
+        }.prefix(20).map {
+            ParseIntentTaskContext(title: $0.title, status: $0.statusRaw, priority: $0.priorityRaw,
+                                   windowStart: $0.windowStart.map(formatter.string),
+                                   windowEnd: $0.windowEnd.map(formatter.string))
+        }
+    }
+}

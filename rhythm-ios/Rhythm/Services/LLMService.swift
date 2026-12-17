@@ -24,34 +24,6 @@ private struct ParseIntentRequest: Encodable {
     }
 }
 
-private struct ParseIntentTaskContext: Encodable {
-    let id: UUID
-    let title: String
-    let status: String
-    let priority: String
-    let windowStart: String?
-    let windowEnd: String?
-
-    init(task: RhythmTask) {
-        let formatter = ISO8601DateFormatter()
-        self.id = task.id
-        self.title = task.title
-        self.status = task.statusRaw
-        self.priority = task.priorityRaw
-        self.windowStart = task.windowStart.map { formatter.string(from: $0) }
-        self.windowEnd = task.windowEnd.map { formatter.string(from: $0) }
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case title
-        case status
-        case priority
-        case windowStart = "window_start"
-        case windowEnd = "window_end"
-    }
-}
-
 @Observable
 @MainActor
 final class LLMService {
@@ -155,12 +127,13 @@ final class LLMService {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         
+        let now = Date()
         let body = ParseIntentRequest(
             utterance: utterance,
-            existingTasks: existingTasks.prefix(20).map(ParseIntentTaskContext.init(task:)),
+            existingTasks: ContextBuilder.parse(utterance, tasks: existingTasks, now: now),
             locale: Locale.current.identifier,
             timezone: TimeZone.current.identifier,
-            localTime: ISO8601DateFormatter().string(from: Date())
+            localTime: ISO8601DateFormatter().string(from: now)
         )
         request.httpBody = try JSONEncoder().encode(body)
         
