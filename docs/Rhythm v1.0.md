@@ -70,15 +70,15 @@ flowchart TD
 | --- | --- | --- |
 | 入口 | 改期、稍后、从待安排选时间、「有点累」 | 启动、任务保存或排程设置变化后请求重排 |
 | 计算 | [BuddyAvailability](../rhythm-ios/Rhythm/Views/Buddy/Tasks/BuddyAvailability.swift) 把其他已排的未完成任务视为占用，搜索遇到冲突时尝试从对方结束 5 分钟后继续 | [AutoPlanService](../rhythm-ios/Rhythm/Services/AutoPlanService.swift) 合并 300 毫秒内的请求，收集可动任务和障碍，调用纯函数 [AutoPlanEngine](../rhythm-ios/Rhythm/Services/AutoPlanEngine.swift) |
-| 生效 | [BuddyTaskPlan](../rhythm-ios/Rhythm/Views/Buddy/Tasks/BuddyTaskPlan.swift) 支持预览、复查、确认和单次撤销 | 直接写回变化的时段、记录变更、重设通知，按设置更新已有日历导出。尚无整批预览和撤销 |
+| 生效 | [BuddyTaskPlan](../rhythm-ios/Rhythm/Views/Buddy/Tasks/BuddyTaskPlan.swift) 支持预览、复查、确认和单次撤销 | 自动模式仅提交获准自动移动的任务。`preview` 返回整批差异与版本，`apply` 复查后写回，`undo` 可恢复最近一次仍有效的批量调整。按设置重设提醒与更新已有日历导出 |
 
 搭子默认在 09:00–21:00 中安排，保护 12:00–13:00 午休，向前看 7 天。自动排程排除已完成和主动放入待安排的任务。进行中事项、有开始时间的手动固定项、已确认时段、本机日历条目以及获准读取的外部非全天事件占用时间。已导出任务以事件 ID 去重。
 
-引擎优先处理有手动排序值的任务，按排序值升序，再比较优先级和创建时间。每项使用自身估时，缺省 30 分钟，取最早能完整放下的空档，随后扣除该任务的缓冲，默认 15 分钟。赶不上截止时间时会改找最早空档，完全放不下则清空该自动任务的时段。
+引擎优先处理有手动排序值的任务，按排序值升序，再比较优先级、截止、创建时间和稳定 ID。单项与批量共用约束引擎，先取允许时段交集，保护忙时与午休，再考虑完整时长、原时段及偏好。无估值时默认 30 分钟。硬截止无解返回 `deadlineConflict`，期望截止溢出标记 `late`。自动任务排不下时清空自动时段，保留任务。见[排程验证](../rhythm-ios/RhythmTests/AutoPlanV1Tests.swift)。
 
 **「今晚看书」为什么需要重新设计？** 早期 Quick Add 把「今晚」交给可移动的自动任务，引擎拿不到原始允许范围，可能改排到上午。当前 Buddy 已加保护。以「今晚看书半小时」为例，中文本地规则会生成 19:00–19:30 的草稿，确认后标为 `.auto + buddyConfirmed`，后台不会把它挪到上午。明确指定的时间通常是 `.manual`，未给时间则进 `buddyInbox`。
 
-剩下的问题是**如何让任务只在今晚的范围内灵活移动**。新版 [意图模型](../rhythm-ios/Rhythm/Models/VoiceIntent.swift) 分开接收 `time_kind`、`allowed_windows`、`duration_minutes` 和硬截止标志。SwiftData 保存允许范围和时长来源，旧任务保留原估时及软截止。中文本地规则也保留早、午、晚等范围。旧服务返回的宽泛灵活区间按可选范围处理，避免把 19:00–22:00 算成 180 分钟的工作量。见[兼容性测试](../rhythm-ios/RhythmTests/TimeIntentTests.swift)。[第 6 节](#6-autoplan)把允许范围、所需时长、实际时段和改动权限分开。
+**新引擎支持只在今晚的范围内灵活移动。** 新版 [意图模型](../rhythm-ios/Rhythm/Models/VoiceIntent.swift) 分开接收 `time_kind`、`allowed_windows`、`duration_minutes` 和硬截止标志。SwiftData 保存允许范围和时长来源，旧任务保留原估时及软截止。中文本地规则也保留早、午、晚等范围。旧服务返回的宽泛灵活区间按可选范围处理，避免把 19:00–22:00 算成 180 分钟的工作量。见[兼容性测试](../rhythm-ios/RhythmTests/TimeIntentTests.swift)。[第 6 节](#6-autoplan)把允许范围、所需时长、实际时段和改动权限分开。
 
 ### 2.3 搭子已经记得什么
 
@@ -231,7 +231,7 @@ flowchart TD
 
 ### 6.3 单项和批量共用一套约束
 
-建议保留纯函数 `plan(request, context) → PlanProposal`。单项模式只开放指定任务，其他已排事项作为占用。批量模式只开放有授权的集合。两种模式共用下面的判断顺序。
+当前纯函数 `AutoPlanEngine.plan` 返回逐项结果，`AutoPlanService.preview` 将结果与版本及决策 ID 组合为 `AutoPlanProposal`。单项模式只开放指定任务，其他已排事项作为占用。批量模式只开放有授权的集合。两种模式共用下面的判断顺序。
 
 1. **确定可动范围。** 固定、进行中、外部日历、未选择的待安排项都不能被自动挪动。已确认的灵活时段只能通过新预览修改。
 2. **筛掉不可行时间。** 取允许范围与可安排时段的交集，扣除午休、忙时和强制间隔，检查完整时长和硬截止。区间按左闭右开处理，相邻事项可首尾相接。

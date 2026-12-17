@@ -10,20 +10,21 @@ struct BuddyBusyTime: Equatable {
 
 struct BuddyAvailability {
     let busy: [BuddyBusyTime]
-    private let calendar: Calendar
-    private let openMinute: Int
-    private let closeMinute: Int
-    private let protectLunch: Bool
-    private let lastDay: Date?
+    private let config: AutoPlanConfig
+    private let preferredGaps: [AutoPlanGap]
+    private var taskID = UUID()
+    private var inheritedWindows: [DateInterval] = []
+    private var inheritedDeadline: Date?
+    private var inheritedHardDeadline = false
 
     init(busy: [BuddyBusyTime], calendar: Calendar = .current, openMinute: Int,
-         closeMinute: Int, protectLunch: Bool, lastDay: Date? = nil) {
+         closeMinute: Int, protectLunch: Bool, lastDay: Date? = nil, preferredGaps: [AutoPlanGap] = []) {
         self.busy = busy.filter { $0.start < $0.end }.sorted { $0.start < $1.start }
-        self.calendar = calendar
-        self.openMinute = openMinute
-        self.closeMinute = closeMinute
-        self.protectLunch = protectLunch
-        self.lastDay = lastDay
+        self.preferredGaps = preferredGaps
+        config = AutoPlanConfig(dayStartHour: openMinute / 60, dayEndHour: closeMinute / 60,
+                                calendar: calendar, startMinute: openMinute % 60, endMinute: closeMinute % 60,
+                                protectLunch: protectLunch, transitionMinutes: AutoPlanConfig.buddyTransitionMinutes,
+                                horizonEnd: lastDay)
     }
 
     @MainActor
@@ -47,8 +48,16 @@ struct BuddyAvailability {
                 blocks.append(BuddyBusyTime(title: event.title, start: event.startDate, end: event.endDate))
             }
         }
+        let gaps = store.autoPlanService.preferredGaps(tasks.filter { $0.id != id }, .now)
         self.init(busy: blocks, calendar: calendar, openMinute: store.openMinute,
-                  closeMinute: store.closeMinute, protectLunch: store.protectLunch, lastDay: until)
+                  closeMinute: store.closeMinute, protectLunch: store.protectLunch,
+                  lastDay: until, preferredGaps: gaps)
+        if let task = tasks.first(where: { $0.id == id }) {
+            taskID = task.id
+            inheritedWindows = task.allowedWindows
+            inheritedDeadline = task.deadline
+            inheritedHardDeadline = task.deadlineIsHard
+        }
     }
 
     func conflict(start: Date, end: Date) -> BuddyBusyTime? {
@@ -57,43 +66,33 @@ struct BuddyAvailability {
     }
 
     static func roundedUp(_ date: Date) -> Date {
-        Date(timeIntervalSinceReferenceDate: (date.timeIntervalSinceReferenceDate / 300).rounded(.up) * 300)
+        AutoPlanEngine.roundUpToFiveMinutes(date)
     }
 
-    private func wallClock(_ minute: Int, day: Date) -> Date? {
-        if minute == 1_440 { return calendar.date(byAdding: .day, value: 1, to: day) }
-        guard (0..<1_440).contains(minute) else { return nil }
-        return calendar.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: day)
+    /// Omitting constraints inherits the selected task's restrictions. A newly
+    /// confirmed range can replace the previous range during an explicit edit.
+    func proposal(from start: Date, minutes: Int, preserveStart: Bool = false,
+                  allowedWindows: [DateInterval]? = nil, deadline: Date? = nil,
+                  deadlineIsHard: Bool? = nil) -> AutoPlanAssignment {
+        var settings = config
+        settings.preserveStart = preserveStart
+        let candidate = AutoPlanCandidate(
+            id: taskID, rank: nil, prioritySortOrder: 0, createdAt: start, estimatedMinutes: minutes,
+            bufferMinutes: 0, deadline: deadline ?? inheritedDeadline, allowedWindows: allowedWindows ?? inheritedWindows,
+            deadlineIsHard: deadlineIsHard ?? inheritedHardDeadline
+        )
+        let blocks = busy.map { AutoPlanObstacle(start: $0.start, end: $0.end) }
+        return AutoPlanEngine.plan(candidates: [candidate], obstacles: blocks, now: start,
+                                   config: settings, preferredGaps: preferredGaps)[0]
     }
 
     /// Automatic suggestions follow the user's working hours. An explicit edit
     /// outside them remains possible, but is still checked against commitments.
-    func available(from start: Date, minutes: Int, preserveStart: Bool = false) -> Date? {
-        guard minutes > 0, openMinute < closeMinute else { return nil }
-        let length = Double(minutes) * 60
-        let initial = calendar.startOfDay(for: start)
-        for offset in 0..<7 {
-            guard let day = calendar.date(byAdding: .day, value: offset, to: initial),
-                  let lower = wallClock(openMinute, day: day),
-                  let upper = wallClock(closeMinute, day: day),
-                  lastDay.map({ upper <= $0 }) ?? true else { continue }
-            let lunchStart = wallClock(720, day: day)
-            let lunchEnd = wallClock(780, day: day)
-            var cursor = preserveStart ? max(start, lower) : Self.roundedUp(max(start, lower))
-            while cursor.addingTimeInterval(length) <= upper {
-                let end = cursor.addingTimeInterval(length)
-                if protectLunch, let lunchStart, let lunchEnd, cursor < lunchEnd, end > lunchStart {
-                    cursor = lunchEnd
-                    continue
-                }
-                if let other = conflict(start: cursor, end: end) {
-                    cursor = Self.roundedUp(other.end.addingTimeInterval(300))
-                    continue
-                }
-                return cursor
-            }
-        }
-        return nil
+    func available(from start: Date, minutes: Int, preserveStart: Bool = false,
+                   allowedWindows: [DateInterval]? = nil, deadline: Date? = nil,
+                   deadlineIsHard: Bool? = nil) -> Date? {
+        proposal(from: start, minutes: minutes, preserveStart: preserveStart,
+                 allowedWindows: allowedWindows, deadline: deadline, deadlineIsHard: deadlineIsHard).windowStart
     }
 }
 
