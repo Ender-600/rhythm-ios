@@ -20,6 +20,17 @@ import Testing
         #expect(selected.map(\.title) == ["准备汇报"])
     }
 
+    @Test func goalsDoNotSendTaskSummaries() {
+        let task = RhythmTask(title: "周报")
+        let now = Date()
+        for request in ["明天下午五点前完成周报", "完成周报，必须在明天17:00前",
+                        "finish report by 17:00", "read it next Monday"] {
+            #expect(ContextBuilder.parse(request, tasks: [task], now: now).isEmpty)
+        }
+        #expect(ContextBuilder.parse("完成周报", tasks: [task], now: now).count == 1)
+        #expect(ContextBuilder.parse("明天五点前完成周报，然后把周报改到今晚", tasks: [task], now: now).count == 1)
+    }
+
     @Test func noCompletedOrExternalEvents() {
         let t = RhythmTask(title: "日历会议")
         t.buddyCalendarEntry = true

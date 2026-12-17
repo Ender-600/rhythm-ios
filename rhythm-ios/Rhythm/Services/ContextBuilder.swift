@@ -21,10 +21,21 @@ enum ContextBuilder {
                       calendar: Calendar = .current) -> [ParseIntentTaskContext] {
         let text = utterance.lowercased()
         let actions = ["开始","完成","跳过","删除","取消","暂停","继续","推迟","延后","延迟","往后","向后","改到","改成","改期","移到","挪到","做完","恢复","停止","下一项","刚才","刚刚","上一个","这件","那个"]
-        let englishAction = #"\b(done|complete[d]?|finish(ed)?|start|resume|skip|snooze|pause|move|delete|reschedule|cancel|next|it)\b"#
+        let englishAction = #"\b(done|complete[d]?|finish(ed)?|start|resume|skip|snooze|pause|move|delete|reschedule|cancel|next (?:task|appointment|event|one))\b"#
         guard actions.contains(where: text.contains) ||
                 text.range(of: englishAction, options: .regularExpression) != nil else { return [] }
 
+        // A goal such as “明天五点前完成周报” is a new task even if its
+        // title already exists. A genuine second action still needs context.
+        if text.contains("完成") || text.contains("做完"),
+           let local = BuddyLocalParser.parse(utterance, now: now, calendar: calendar),
+           local.updateIntents.isEmpty, local.createIntents.contains(where: { $0.deadline != nil }) {
+            return []
+        }
+        if text.range(of: #"\b(?:complete|finish)\b.+\bby\b"#, options: .regularExpression) != nil,
+           text.range(of: #"\b(?:start|resume|skip|snooze|pause|move|delete|reschedule|cancel)\b"#, options: .regularExpression) == nil {
+            return []
+        }
         let candidates = tasks.filter { !$0.buddyCalendarEntry && $0.status != .done && !$0.title.isEmpty }
         let named = candidates.filter { text.contains($0.title.lowercased()) }
         let pool: [RhythmTask]
