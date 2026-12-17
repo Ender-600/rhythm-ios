@@ -20,10 +20,8 @@ final class NotificationScheduler: @unchecked Sendable {
     
     var allowReminders = true
     var isolated = false
-    var allowCheckIn = true
     var playSounds = true
     var minutesBefore = AppConfig.windowReminderMinutesBefore
-    var quietDate: Date?
     var muteStart = 22 * 60
     var muteEnd = 8 * 60
 
@@ -50,7 +48,7 @@ final class NotificationScheduler: @unchecked Sendable {
         case windowEnd = "window_end"
         case snoozeReminder = "snooze_reminder"
         
-        var categoryIdentifier: String {
+        nonisolated var categoryIdentifier: String {
             "rhythm_\(rawValue)"
         }
     }
@@ -60,6 +58,7 @@ final class NotificationScheduler: @unchecked Sendable {
     init() {
         Task {
             await checkAuthorization()
+            await cancelLegacyCheckIns()
             await registerCategories()
         }
     }
@@ -242,35 +241,22 @@ final class NotificationScheduler: @unchecked Sendable {
         }
     }
     
-    /// Schedule window end check-in
+    /// Legacy view models still call this entry point. A planned end by itself
+    /// is not a completion signal. Only the visible home screen can invite.
     func scheduleWindowEnd(for task: RhythmTask) async {
-        guard isAuthorized, let windowEnd = task.windowEnd else { return }
-        guard windowEnd > Date(), allowCheckIn, allowed(windowEnd),
-              quietDate.map({ !Calendar.current.isDate($0, inSameDayAs: windowEnd) }) ?? true else { return }
-        
-        let content = UNMutableNotificationContent()
-        content.title = "「\(task.title)」怎么样？"
-        content.body = "结束了可以来聊聊，想歇一会儿也可以。"
-        content.sound = playSounds ? .default : nil
-        content.categoryIdentifier = NotificationType.windowEnd.categoryIdentifier
-        content.userInfo = ["taskId": task.id.uuidString]
-        
-        let trigger = UNTimeIntervalNotificationTrigger(
-            timeInterval: windowEnd.timeIntervalSinceNow,
-            repeats: false
-        )
-        
-        let request = UNNotificationRequest(
-            identifier: "window_end_\(task.id.uuidString)",
-            content: content,
-            trigger: trigger
-        )
-        
-        do {
-            try await center.add(request)
-        } catch {
-            print("Failed to schedule window end: \(error)")
-        }
+        guard !isolated else { return }
+        center.removePendingNotificationRequests(withIdentifiers: ["window_end_\(task.id.uuidString)"])
+    }
+
+    private func cancelLegacyCheckIns() async {
+        guard !isolated else { return }
+        let category = NotificationType.windowEnd.categoryIdentifier
+        let pending = await center.pendingNotificationRequests()
+        let identifiers = pending.filter { $0.content.categoryIdentifier == category }.map(\.identifier)
+        if !identifiers.isEmpty { center.removePendingNotificationRequests(withIdentifiers: identifiers) }
+        let delivered = await center.deliveredNotifications()
+        let old = delivered.filter { $0.request.content.categoryIdentifier == category }.map(\.request.identifier)
+        if !old.isEmpty { center.removeDeliveredNotifications(withIdentifiers: old) }
     }
     
     /// Schedule snooze reminder
@@ -341,7 +327,6 @@ final class NotificationScheduler: @unchecked Sendable {
         
         if task.status != .done && !task.buddyAllDay && !task.buddyInbox {
             await scheduleWindowStart(for: task)
-            await scheduleWindowEnd(for: task)
         }
     }
 }

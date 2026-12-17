@@ -20,7 +20,9 @@ final class BuddyNotificationRouter: NSObject, UNUserNotificationCenterDelegate 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
+        let category = notification.request.content.categoryIdentifier
+        if category == NotificationScheduler.NotificationType.windowEnd.categoryIdentifier { return [] }
+        return [.banner, .sound]
     }
 }
 
@@ -51,9 +53,7 @@ extension BuddyStore {
         case "need_more_time":
             path = [.detail(id), item.scheduleSource == .manual ? .edit(id) : .snooze(id)]
         default:
-            if category == NotificationScheduler.NotificationType.windowEnd.categoryIdentifier {
-                path = [.chat(id)]
-            } else { path = [.detail(id)] }
+            path = [.detail(id)]
         }
     }
 }

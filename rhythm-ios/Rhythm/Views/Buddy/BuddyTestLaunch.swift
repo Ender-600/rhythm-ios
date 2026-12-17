@@ -24,8 +24,10 @@ extension BuddyStore {
             context.insert(t)
             return t
         }
-        let interview = make("产品经理面试", offset: -61, length: 60, category: "会面", fixed: true)
+        let interview = make("产品经理面试", offset: -70, length: 60, category: "会面", fixed: true)
+        interview.isInterview = true
         interview.complete(actualMinutes: 60)
+        interview.completedAt = now.addingTimeInterval(-600)
         let next = make("整理面试笔记", offset: 30, length: 30, category: "工作")
         next.notes = "先写下一个自己答得好的问题。"
         _ = make("产品周会", offset: 90, length: 45, category: "工作", fixed: true)

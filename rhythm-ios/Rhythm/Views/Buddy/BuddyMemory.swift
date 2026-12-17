@@ -8,6 +8,7 @@ struct BuddyChat: View {
     @State var positive: Bool
     var body: some View {
         let task = tasks.first { $0.id == taskID }
+        let invitation = store.proactiveCoordinator.currentReview(taskID: taskID)
         VStack(spacing: 0) {
             BuddyHeader("和搭子聊聊") {
                 BuddyCircle("book", "翻翻记忆") { store.push(.memory) }
@@ -26,29 +27,36 @@ struct BuddyChat: View {
                             }.font(.subheadline).padding(.horizontal, 16).frame(minHeight: 45)
                                 .background(.white.opacity(0.68), in: Capsule())
                         }
-                        BuddyHint(task.title.contains("面试") ? "面试结束啦！聊得怎么样？" : "刚才的\(task.title)，感觉怎么样？")
+                        BuddyHint(task.isInterview ? "面试结束啦！聊得怎么样？" : "刚才的\(task.title)，感觉怎么样？")
                         if positive {
                             Text("超顺利").fontWeight(.medium).foregroundStyle(.white)
                                 .accessibilityIdentifier("buddy.positiveReply")
                                 .padding(17).background(BuddyStyle.ink, in: UnevenRoundedRectangle(topLeadingRadius: 23, bottomLeadingRadius: 23, bottomTrailingRadius: 5, topTrailingRadius: 23))
                                 .frame(maxWidth: .infinity, alignment: .trailing)
-                            BuddyHint(task.title.contains("面试") ? "太好了！哪一刻让你觉得，\n“嗯，这题我答得真不错”？" : "太好了！有什么小细节，下次还想用上？")
+                            BuddyHint(task.isInterview ? "太好了！哪一刻让你觉得，\n“嗯，这题我答得真不错”？" : "太好了！有什么小细节，下次还想用上？")
                         }
                         HStack {
                             if positive {
                                 BuddyPill(title: "记下这一刻", symbol: "pencil.line") { store.push(.note(taskID)) }
                             } else {
-                                BuddyPill(title: "超顺利", symbol: "face.smiling") { positive = true }
+                                BuddyPill(title: "超顺利", symbol: "face.smiling") {
+                                    if let invitation { store.proactiveCoordinator.respond(invitation.id, .engaged, at: .now) }
+                                    positive = true
+                                }
                             }
-                            BuddyPill(title: "有点累", symbol: "cup.and.saucer") { store.suggestRest(tasks) }
+                            BuddyPill(title: "有点累", symbol: "cup.and.saucer") {
+                                if let invitation { store.proactiveCoordinator.respond(invitation.id, .engaged, at: .now) }
+                                store.suggestRest(tasks, after: task)
+                            }
                         }
                     } else { Text("关联事项已经移除，仍可记录感受。") }
                 }.padding(.horizontal, 21).padding(.vertical, 17)
             }.scrollIndicators(.hidden)
             HStack {
-                BuddySecondary("晚点聊") {
-                    store.lastGreeting = taskID.uuidString
-                    store.home()
+                if let invitation, invitation.response == nil, !positive {
+                    ProactiveOptions(invitation: invitation) { store.home() }.frame(maxWidth: .infinity)
+                } else {
+                    BuddySecondary("回到首页") { store.home() }
                 }
                 BuddySecondary("休息 5 分钟") { store.push(.rest) }
             }

@@ -155,8 +155,6 @@ final class BuddyStore {
         notificationsRefresh?.cancel()
         let scheduler = notificationScheduler
         scheduler.allowReminders = notificationsEnabled
-        scheduler.allowCheckIn = checkIn
-        scheduler.quietDate = quietDate
         scheduler.minutesBefore = leadMinutes
         scheduler.muteStart = muteStart
         scheduler.muteEnd = muteEnd
@@ -298,6 +296,8 @@ final class BuddyStore {
         do {
             try context.delete(model: BuddyNote.self)
             try context.save()
+            proactiveCoordinator.reset(at: .now)
+            lastGreeting = nil
             remember = false
             bufferMinutes = 15
             home()

@@ -1,12 +1,13 @@
 import SwiftUI
 import SwiftData
+import EventKit
 
 enum BuddyDecisions {
     static func recent(_ tasks: [RhythmTask], now: Date) -> RhythmTask? {
         tasks.filter {
-            guard !$0.buddyAllDay, $0.skippedAt == nil, let end = $0.completedAt ?? $0.windowEnd else { return false }
+            guard !$0.buddyAllDay, $0.status == .done, $0.skippedAt == nil, let end = $0.completedAt else { return false }
             return end <= now && now.timeIntervalSince(end) < 3 * 3600
-        }.max { ($0.completedAt ?? $0.windowEnd ?? .distantPast) < ($1.completedAt ?? $1.windowEnd ?? .distantPast) }
+        }.max { ($0.completedAt ?? .distantPast) < ($1.completedAt ?? .distantPast) }
     }
 
     static func upcoming(_ tasks: [RhythmTask], now: Date) -> [RhythmTask] {
@@ -18,7 +19,7 @@ enum BuddyDecisions {
 }
 
 extension BuddyStore {
-    func suggestRest(_ tasks: [RhythmTask]) {
+    func suggestRest(_ tasks: [RhythmTask], after activity: RhythmTask? = nil) {
         guard flexible else { toast("请先在「可安排时段」开启灵活排程。"); return }
         let now = Date()
         guard let item = BuddyDecisions.upcoming(tasks, now: now).first(where: {
@@ -47,16 +48,24 @@ private struct ChatTail: Shape {
 struct BuddyHome: View {
     @Environment(BuddyStore.self) private var store
     @Query private var tasks: [RhythmTask]
-    @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var entered = false
+    @State private var invitation: ProactiveInteraction?
+
+    private var visible: Bool { store.path.isEmpty && scenePhase == .active }
+
+    private func refreshInvitation() {
+        guard visible else { invitation = nil; return }
+        let (context, triggers) = ProactiveContextBuilder.snapshot(store: store, tasks: tasks, now: .now)
+        invitation = store.proactiveCoordinator.reserve(triggers, context: context, visibleID: invitation?.id)
+    }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { timeline in
             let now = timeline.date
-            let latest = BuddyDecisions.recent(tasks, now: now)
             let muted = store.quietToday || !store.checkIn || NotificationScheduler.isMuted(now, from: store.muteStart, to: store.muteEnd)
-            let recent = latest.flatMap { !muted && store.lastGreeting != $0.id.uuidString ? $0 : nil }
+            let recent = visible && !muted ? tasks.first { $0.id == invitation?.trigger.taskID } : nil
             let next = BuddyDecisions.upcoming(tasks, now: now).first
             GeometryReader { geo in
                 ScrollView {
@@ -64,8 +73,17 @@ struct BuddyHome: View {
                         header
                         Spacer(minLength: 18)
                         bubble(recent, muted: muted, empty: tasks.isEmpty)
+                            .id(invitation?.id)
+                            .onAppear {
+                                if let invitation, recent != nil, invitation.reservedAt != nil {
+                                    _ = store.proactiveCoordinator.shown(invitation, at: .now)
+                                }
+                            }
                         Button {
-                            if let recent { store.push(.chat(recent.id)) }
+                            if let recent, let invitation {
+                                if invitation.trigger.topic == .reflection { store.push(.chat(recent.id)) }
+                                else { openTask(recent, invitation: invitation) }
+                            }
                             else { store.push(.note(nil)) }
                         } label: {
                             BuddyMascot(mood: muted ? .sleepy : .happy)
@@ -86,7 +104,14 @@ struct BuddyHome: View {
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
             }
+            .onChange(of: timeline.date) { refreshInvitation() }
         }
+        .onChange(of: visible, initial: true) { refreshInvitation() }
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave, object: store.context)) { _ in
+            refreshInvitation()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in refreshInvitation() }
+        .onDisappear { invitation = nil }
         .onAppear {
             guard !entered else { return }
             withAnimation(reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.18)) { entered = true }
@@ -114,8 +139,15 @@ struct BuddyHome: View {
 
     private func bubble(_ recent: RhythmTask?, muted: Bool, empty: Bool) -> some View {
         let greeting: String
-        if let recent {
-            greeting = recent.title.contains("面试") ? "面试结束啦！\n聊得怎么样？" : "「\(recent.title)」\n感觉怎么样？"
+        if let recent, let invitation {
+            switch invitation.trigger.topic {
+            case .reflection:
+                greeting = recent.isInterview ? "刚才的面试，\n有什么想记下来？" : "「\(recent.title)」\n感觉怎么样？"
+            case .deadline:
+                greeting = "「\(recent.title)」截止前\n空档不够，要调整吗？"
+            case .repeatedDelay:
+                greeting = "「\(recent.title)」挪了几次，\n要换个时间吗？"
+            }
         } else if muted {
             greeting = "好呀，\n想聊的时候叫我。"
         } else if empty {
@@ -135,15 +167,28 @@ struct BuddyHome: View {
             .padding(.leading, 40)
     }
 
+    private func openTask(_ item: RhythmTask, invitation: ProactiveInteraction) {
+        store.proactiveCoordinator.respond(invitation.id, .engaged, at: .now)
+        store.push(.detail(item.id))
+    }
+
     @ViewBuilder private func replies(_ recent: RhythmTask?) -> some View {
         HStack(spacing: 9) {
-            if let recent {
-                BuddyPill(title: "超顺利", symbol: "face.smiling") { store.push(.chat(recent.id, positive: true)) }
-                BuddyPill(title: "有点累", symbol: "cup.and.saucer") { store.suggestRest(tasks) }
-                Button("晚点聊") {
-                    store.lastGreeting = recent.id.uuidString
-                    store.toast("好，晚点再聊。")
-                }.font(.subheadline).foregroundStyle(BuddyStyle.muted).frame(minHeight: 44)
+            if let recent, let invitation {
+                if invitation.trigger.topic == .reflection {
+                    BuddyPill(title: "超顺利", symbol: "face.smiling") {
+                        store.proactiveCoordinator.respond(invitation.id, .engaged, at: .now)
+                        store.push(.chat(recent.id, positive: true))
+                    }
+                    BuddyPill(title: "有点累", symbol: "cup.and.saucer") {
+                        store.proactiveCoordinator.respond(invitation.id, .engaged, at: .now)
+                        self.invitation = nil
+                        store.suggestRest(tasks, after: recent)
+                    }
+                } else {
+                    BuddyPill(title: "看看安排", symbol: "calendar") { openTask(recent, invitation: invitation) }
+                }
+                ProactiveOptions(invitation: invitation) { self.invitation = nil }
             } else if tasks.isEmpty {
                 BuddyPill(title: "记一件事", symbol: "plus") { store.push(.capture(false)) }
                 BuddyPill(title: "看看今天", symbol: "calendar") { store.push(.empty) }
@@ -190,6 +235,42 @@ struct BuddyHome: View {
                 Image(systemName: "chevron.right").font(.footnote.bold())
             }.padding(.horizontal, 19).frame(height: 86).buddyCard(radius: 21)
         }.accessibilityIdentifier("buddy.ticket")
+    }
+}
+
+struct ProactiveOptions: View {
+    @Environment(BuddyStore.self) private var store
+    let invitation: ProactiveInteraction
+    let close: () -> Void
+
+    var body: some View {
+        let choices = [5, 10, 20].filter {
+            !invitation.isRetry && Date.now.addingTimeInterval(Double($0 * 60)) < invitation.trigger.expiresAt
+        }
+        Menu {
+            ForEach(choices, id: \.self) { minutes in
+                Button("\(minutes) 分钟后再问") {
+                    let now = Date.now
+                    let later = now.addingTimeInterval(Double(minutes * 60))
+                    if store.proactiveCoordinator.respond(invitation.id, .later, at: now, retryAt: later) {
+                        store.toast("好，稍后有空时再聊。")
+                    }
+                    close()
+                }
+            }
+            Button("这次不用了") {
+                store.proactiveCoordinator.respond(invitation.id, .declined, at: .now)
+                close()
+            }
+            Button("今天先别问我") {
+                store.proactiveCoordinator.respond(invitation.id, .quiet, at: .now)
+                store.quietToday = true
+                close()
+            }
+        } label: {
+            Text(choices.isEmpty ? "先不聊" : "晚点聊")
+                .font(.subheadline).foregroundStyle(BuddyStyle.muted).frame(minHeight: 44)
+        }.accessibilityIdentifier("buddy.proactive.options")
     }
 }
 

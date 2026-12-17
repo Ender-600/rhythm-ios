@@ -45,7 +45,7 @@ struct BuddyReminders: View {
                     }
                 }
             }
-            BuddyToggle(icon: "message", title: "主动问候", caption: "日程结束时，给你一个回顾的机会。", isOn: $store.checkIn)
+            BuddyToggle(icon: "message", title: "主动问候", caption: "每天最多在首页发起一个新话题，帮你回顾重要任务或调整安排。", isOn: $store.checkIn)
             BuddyToggle(icon: "moon", title: "今天先别问我", caption: "明天自动恢复", isOn: $store.quietToday)
             Text("免打扰时段").font(.subheadline.weight(.medium))
             HStack {

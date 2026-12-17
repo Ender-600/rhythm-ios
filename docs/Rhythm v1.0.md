@@ -84,8 +84,8 @@ flowchart TD
 
 | 现有能力 | 已经能做 | 还缺什么 |
 | --- | --- | --- |
-| [首页问候](../rhythm-ios/Rhythm/Views/Buddy/BuddyHome.swift) | 从过去 3 小时内取最近一项非全天、未跳过的任务，依据 `completedAt ?? windowEnd`，检查开关、安静时段和 `lastGreeting` | 到计划结束点可能仍在进行。「晚点聊」只记住一个任务 ID，没有下次评估时间 |
-| [本地通知](../rhythm-ios/Rhythm/Services/NotificationScheduler.swift) | 可按计划结束时间预排问候。[通知操作](../rhythm-ios/Rhythm/Services/BuddyNotificationRouter.swift)里的延后提醒只改变提醒时间 | 与首页分开判断，缺少共享去重、额度与忙闲检查 |
+| [首页问候](../rhythm-ios/Rhythm/Views/Buddy/BuddyHome.swift) | [主动策略](../rhythm-ios/Rhythm/Services/ProactivePolicy.swift) 根据硬截止冲突、重要事项真实完成和多次主动推迟选一个话题。检查忙闲、免打扰、同日额度与用户响应 | 首版只在前台首页发起，晚点聊仅在有效期内重新评估 |
+| [本地通知](../rhythm-ios/Rhythm/Services/NotificationScheduler.swift) | 已撤下计划结束问候并清理旧通知。保留用户请求的提醒。[延后提醒](../rhythm-ios/Rhythm/Services/BuddyNotificationRouter.swift)不改变任务时间 | 锁屏主动话题尚未开启 |
 | [随记和偏好](../rhythm-ios/Rhythm/Views/Buddy/BuddyMemory.swift) | [BuddyNote](../rhythm-ios/Rhythm/Models/BuddyNote.swift) 存本机，可关联任务。开启「记住」后，下次点「有点累」可用所选的 15、30 或 45 分钟生成改期预览 | 休息建议以「现在和下一项可调整任务开始时间中较晚者」为起点。该选择独立于每项任务的排程缓冲，也没有按面试等场景区分 |
 | [专注完成](../rhythm-ios/Rhythm/Views/Buddy/Tasks/BuddyFocusView.swift) | 可修正实际用时、留一句话。[EventLogService](../rhythm-ios/Rhythm/Services/EventLogService.swift) 记录完成、延后、改期等行为 | 日志缺少对应的计划版本和决策依据。未计时可能记为 0，没有跨任务估时回路 |
 
@@ -126,7 +126,7 @@ flowchart TD
 | Memory | `BuddyNote` 与一项通用休息设置 | 区分当下状态、原话和已确认偏好，保留来源、用途和失效条件 |
 | Context Builder | 解析请求已按意图筛选，见[上下文测试](../rhythm-ios/RhythmTests/ContextBuilderTests.swift) | 依据同一时刻的事实，按解析、排程、问候三种用途生成只读快照 |
 | AutoPlan | `AutoPlanEngine` 与 `BuddyAvailability` | 共用约束，返回前后差异、理由和排不下的项，计算过程不写库 |
-| Proactive Policy | 首页与结束通知各自判断 | 统一决定静默、稍后再评估、首页展示或有条件通知 |
+| Proactive Policy | [本机协调器](../rhythm-ios/Rhythm/Services/ProactiveCoordinator.swift) 与首页策略 | 统一决定静默、稍后再评估、首页展示或有条件通知 |
 | Feedback Loop | `EventLog`、`TaskScheduleChange` 和实际时长 | 关联决策与结果，分别更新时长统计、偏好候选和问候历史 |
 
 保留 SwiftUI、SwiftData、EventKit 与 FastAPI。建议由 `BuddyStore` 将入口事件交给本机协调器，协调器负责读取数据、调用纯函数、提交和撤销。LLM 处理自然语言和候选解释。时间冲突、授权、频率和实际写入由本机代码控制。首版可以用结构化字段和规则完成闭环，无需向量数据库、多 Agent 或模型微调。
@@ -253,7 +253,7 @@ flowchart TD
 
 ### 7.1 哪些事值得开口
 
-首版只启用前三类。下面的分钟数、次数和冷却期是可调的产品假设，需结合真实使用验证。
+首版已在首页启用前三类。[问候上下文](../rhythm-ios/Rhythm/Services/ProactiveContextBuilder.swift) 检查未来 24 小时内的硬截止、用户标记为面试或优先的已完成任务，以及每累计 3 次主动推迟后的 24 小时。进入首页、回到前台、任务或日历变化及首页定时刷新时重评。见[策略测试](../rhythm-ios/RhythmTests/ProactivePolicyTests.swift)。分钟数、次数和冷却期仍需结合真实使用验证。
 
 | 优先级 | 候选从何而来 | 一次只给一个有用的选择 |
 | --- | --- | --- |
@@ -299,7 +299,7 @@ flowchart TD
 
 ### 7.3 渠道、去重和退让
 
-建议把判断写成可测试的纯函数，交由 `ProactiveCoordinator` 执行结果。以下为 Swift 接口草案。
+当前 `ProactivePolicy.evaluate` 为纯函数，交由 `ProactiveCoordinator` 处理本机记录。用户可选 5、10、20 分钟后再评估。以下接口草案包含将来可能开放的通知渠道，当前仅使用首页。
 
 ```swift
 enum ProactiveDecision {
