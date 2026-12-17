@@ -11,7 +11,12 @@ _DURATION = re.compile(
     rf"(?<![0-9])(?:(?:for\s+)?({_NUMBER})\s*(个半小时|个?小时|分钟|刻钟|minutes?\b|mins?\b|hours?\b|hrs?\b)|半小时|half an hour)",
     re.I,
 )
-_DAY = r"今天|今日|明天|明日|后天|\btoday\b|\btomorrow\b"
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_WEEKDAY = (
+    r"(?:[下本这]?(?:周|星期|礼拜)[一二三四五六日天]|"
+    rf"\b(?:on\s+)?(?:(?:next|this)\s+)?(?:{'|'.join(_WEEKDAYS)})\b)"
+)
+_DAY = rf"今天|今日|明天|明日|后天|\btoday\b|\btomorrow\b|{_WEEKDAY}"
 _PERIOD = r"今晚|明晚|今早|明早|凌晨|早上|早晨|上午|中午|下午|晚上|傍晚|\btonight\b|\b(?:this )?(?:morning|afternoon|evening)\b"
 _CLOCK = (
     rf"(?<!\d)(?:\d{{1,2}}[:：]\d{{2}}(?:\s*[ap]m\b)?|{_NUMBER}点(?:半|一刻|三刻|{_NUMBER}分?)?|\d{{1,2}}\s*[ap]m\b)"
@@ -55,6 +60,15 @@ def _take_duration(text: str) -> tuple[str, int | None]:
 def _day_and_period(text: str, now: datetime) -> tuple[datetime, int, int]:
     tomorrow = re.search(r"明天|明日|明早|明晚|\btomorrow\b", text, re.I)
     offset = 2 if "后天" in text else int(bool(tomorrow))
+    weekday = re.search(_WEEKDAY, text, re.I)
+    if weekday:
+        label = weekday[0].lower()
+        index = "一二三四五六日".find(label[-1].replace("天", "日"))
+        if index == -1:
+            index = _WEEKDAYS.index(label.split()[-1])
+        offset = index - now.weekday()
+        if offset < 0 or label.startswith("下") or "next " in label:
+            offset += 7
     day = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=offset)
     if re.search(r"今晚|明晚|晚上|傍晚|evening|tonight", text, re.I):
         return day, 19, 22
@@ -116,6 +130,14 @@ def parse_timing(text: str, now: datetime) -> ParsedTiming:
             text = text[:due.start()] + text[due.end():]
             text = re.sub(r"必须|务必|最晚|截止|不得晚于", "", text)
             break
+
+    if deadline is None:
+        # “周五之前交作业” sets a boundary, not a slot on Friday.
+        before = re.search(rf"(?:必须|务必|最晚)?(?:在)?(?P<day>{_WEEKDAY})之?前", text)
+        if before:
+            deadline, _, _ = _day_and_period(before["day"], now)
+            hard = bool(re.search(r"必须|务必|最晚", before[0]))
+            text = text[:before.start()] + text[before.end():]
 
     relative = re.search(rf"(?:{_DURATION.pattern})\s*(?:以|之)?后|\bin\s+(?:{_DURATION.pattern})", text, re.I)
     if relative:

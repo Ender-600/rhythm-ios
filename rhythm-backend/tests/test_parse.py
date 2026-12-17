@@ -50,6 +50,77 @@ class ParseTests(unittest.TestCase):
                 self.assertEqual(task["schedule_start"], "2026-12-31T19:00:00+08:00")
                 self.assertEqual(task["schedule_end"], "2026-12-31T19:30:00+08:00")
 
+    def test_type_and_move_policy_are_independent(self):
+        for text, kind, policy in (
+            ("明天下午三点面试", "event", "fixed"),
+            ("明天下午三点写周报", "task", "fixed"),
+            ("明天找时间写周报", "task", "proposeOnly"),
+            ("明天下午三点开会，时间可以调整", "event", "proposeOnly"),
+            ("明天下午三点写周报，可以改期", "task", "proposeOnly"),
+            ("team meeting at 3 PM, flexible", "event", "proposeOnly"),
+            ("team meeting at 3 PM, do not move", "event", "fixed"),
+            ("write the report at 3 PM", "task", "fixed"),
+        ):
+            with self.subTest(text=text):
+                row, = self.parse(text)["create_tasks"]
+                self.assertEqual((row["item_type"], row["move_policy"]), (kind, policy))
+                self.assertFalse(row["needs_confirmation"])
+                self.assertEqual(row["is_interview"], "面试" in text)
+        row, = self.parse("明天下午三点开会，时间可以调整")["create_tasks"]
+        self.assertEqual(row["title"], "开会")
+        self.assertEqual(row["time_kind"], "exact")
+        self.assertFalse(row["is_flexible"])
+
+    def test_interview_preparation_and_follow_up_are_work(self):
+        for text in (
+            "明天准备面试，然后明天下午三点参加面试，写面试笔记",
+            "prepare for interview then interview at 3pm then write interview notes",
+        ):
+            with self.subTest(text=text):
+                rows = self.parse(text)["create_tasks"]
+                self.assertEqual([r["item_type"] for r in rows], ["task", "event", "task"])
+                self.assertEqual([r["is_interview"] for r in rows], [False, True, False])
+                self.assertFalse(any(r["needs_confirmation"] for r in rows))
+        rows = self.parse("查航班，然后明早九点的航班，写会议纪要")["create_tasks"]
+        self.assertEqual([r["item_type"] for r in rows], ["task", "event", "task"])
+        rows = self.parse("book a flight then flight at 5pm")["create_tasks"]
+        self.assertEqual([r["item_type"] for r in rows], ["task", "event"])
+
+    def test_event_time_requires_confirmation_without_an_exact_start(self):
+        for text in ("周五晚上和朋友吃饭", "dinner with friends on Friday evening"):
+            row, = self.parse(text)["create_tasks"]
+            self.assertEqual((row["item_type"], row["move_policy"]), ("event", "fixed"))
+            self.assertTrue(row["needs_confirmation"])
+            self.assertEqual(row["time_kind"], "window")
+            self.assertEqual(row["allowed_windows"][0]["start"], "2027-01-01T19:00:00+08:00")
+        row, = self.parse("聚餐")["create_tasks"]
+        self.assertEqual(row["item_type"], "event")
+        self.assertTrue(row["needs_confirmation"])
+        self.assertIsNone(row["schedule_start"])
+        row, = self.parse("周五之前交作业")["create_tasks"]
+        self.assertEqual(row["item_type"], "task")
+        self.assertIsNone(row["schedule_start"])
+        self.assertEqual(row["deadline"], "2027-01-01T00:00:00+08:00")
+
+    def test_unclear_type_and_explicit_spoken_labels(self):
+        row, = self.parse("明天下午三点小王")["create_tasks"]
+        self.assertTrue(row["needs_confirmation"])
+        self.assertEqual(row["move_policy"], "fixed")
+        for text, kind in (("新建事件：明天下午三点小王", "event"),
+                           ("task: team meeting at 3pm", "task"), ("明天下午三点任务：面试", "task")):
+            row, = self.parse(text)["create_tasks"]
+            self.assertEqual(row["item_type"], kind)
+            self.assertFalse(row["needs_confirmation"])
+            self.assertFalse(row["is_interview"])
+
+    def test_update_type_filters_never_change_permissions(self):
+        for text, kind in (("把面试改到明天下午三点", "event"), ("取消会议", "event"),
+                           ("把准备面试改到明天上午", "task"), ("把活动：小王改到明早", "event"),
+                           ("move the interview to next Tuesday at 4pm", "event"), ("往后推半小时", None)):
+            row, = self.parse(text)["update_tasks"]
+            self.assertEqual(row["item_type"], kind, text)
+            self.assertNotIn("move_policy", row)
+
     def test_date_rollover_exact_and_unscheduled(self):
         a, b = self.parse("明天下午三点半开会一个半小时，然后做饭45分钟")["create_tasks"]
         self.assertEqual((a["title"], a["time_kind"], a["duration_minutes"]), ("开会", "exact", 90))
@@ -161,15 +232,56 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(response.json()["create_tasks"][0]["title"], "买牛奶")
         self.assertFalse(self.request("GET", "/health").json()["llm_configured"])
 
-    def llm(self, contents):
+    def llm(self, contents, **context):
         stub = AsyncMock(return_value={"choices": [{"message": {"content": json.dumps(contents)}}]})
         with patch.object(LLMClient, "is_configured", True), patch.object(LLMClient, "_post_chat_completion", stub):
             response = self.request("POST", "/api/v1/parse", json={
                 "utterance": "改到明晚", "timezone": "Asia/Shanghai",
-                "existing_tasks": [{"title": "target", "id": "private-id", "notes": "private-note"}],
+                "existing_tasks": [{"title": "target", "id": "private-id", "notes": "private-note", **context}],
                 "history": "private-history",
             })
         return response, stub.await_args.args[0]["messages"]
+
+    def test_typed_context_and_provider_drafts(self):
+        response, messages = self.llm({
+            "create_tasks": [
+                {"title": "interview", "time_kind": "exact", "schedule_start": "2027-01-01T10:00:00Z"},
+                {"title": "Kim", "item_type": "event", "needs_confirmation": False},
+                {"title": "Kim", "item_type": "task", "move_policy": "automatic"},
+                {"title": "Kim", "item_type": "task", "is_interview": True},
+            ],
+            "update_tasks": [{"target_description": "Kim", "action": "task_rescheduled",
+                              "item_type": "event", "move_policy": "automatic"}],
+        }, item_type="task", move_policy="automatic")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn("item_type", messages[0]["content"])
+        self.assertIn("move_policy", messages[0]["content"])
+        self.assertEqual(json.loads(messages[1]["content"])["existing_tasks"], [
+            {"title": "target", "item_type": "task", "move_policy": "automatic"},
+        ])
+        first, unclear, untrusted, mistaken = response.json()["create_tasks"]
+        self.assertEqual((first["item_type"], first["move_policy"]), ("event", "fixed"))
+        self.assertTrue(first["is_interview"])
+        self.assertTrue(unclear["needs_confirmation"])
+        self.assertTrue(untrusted["needs_confirmation"])
+        self.assertEqual(untrusted["move_policy"], "proposeOnly")
+        self.assertFalse(mistaken["is_interview"])
+        self.assertTrue(mistaken["needs_confirmation"])
+        update, = response.json()["update_tasks"]
+        self.assertEqual(update["item_type"], "event")
+        self.assertNotIn("move_policy", update)
+
+    def test_invalid_item_metadata_is_rejected(self):
+        for invalid in ({"item_type": "other"}, {"move_policy": "editable"}):
+            response = self.request("POST", "/api/v1/parse", json={
+                "utterance": "hello", "existing_tasks": [{"title": "test", **invalid}],
+            })
+            self.assertEqual(response.status_code, 422)
+        for invalid in ({"item_type": "other"}, {"move_policy": "editable"},
+                        {"needs_confirmation": "false"}, {"is_interview": 1}):
+            response, _ = self.llm({"create_tasks": [{"title": "private-title", **invalid}]})
+            self.assertEqual(response.status_code, 502)
+            self.assertNotIn("private-title", response.text)
 
     def test_provider_context_is_limited_and_separated(self):
         response, messages = self.llm({"update_tasks": [{

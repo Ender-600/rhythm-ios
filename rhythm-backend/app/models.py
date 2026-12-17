@@ -3,9 +3,11 @@ from typing import Annotated, Literal, Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
-    AwareDatetime, BaseModel, BeforeValidator, Field, StringConstraints,
+    AwareDatetime, BaseModel, BeforeValidator, Field, StrictBool, StringConstraints,
     field_validator, model_validator,
 )
+
+from app.item_intent import ItemType, MovePolicy, infer_type, is_interview
 
 
 def _require_timestamp(value: object) -> object:
@@ -22,6 +24,8 @@ Minutes = Annotated[int, Field(strict=True, ge=1, le=1440)]
 
 class ExistingTask(BaseModel):
     title: str
+    item_type: ItemType | None = None
+    move_policy: MovePolicy | None = None
     status: str | None = None
     priority: str | None = None
     window_start: str | None = None
@@ -134,6 +138,10 @@ class Timing(BaseModel):
 
 class CreateTask(Timing):
     title: NonBlank
+    item_type: ItemType = "task"
+    move_policy: MovePolicy = "proposeOnly"
+    needs_confirmation: StrictBool = False
+    is_interview: StrictBool = False
     schedule_description: str | None = None
     schedule_start: Timestamp | None = None
     schedule_end: Timestamp | None = None
@@ -146,10 +154,33 @@ class CreateTask(Timing):
         self.schedule_start, self.schedule_end = self.draft(self.schedule_start, self.schedule_end)
         if self.time_kind:
             self.is_flexible = self.time_kind != "exact"
+
+        # Older providers only supply a title and timing. Do not derive type from
+        # the presence of a clock, or infer consent from a flexible time window.
+        if "item_type" not in self.model_fields_set:
+            inferred = infer_type(self.title)
+            self.item_type = inferred or "task"
+            if not inferred:
+                self.needs_confirmation = True
+        exact = self.time_kind == "exact" or (self.schedule_start is not None and not self.is_flexible)
+        if self.item_type == "event" and not exact:
+            self.needs_confirmation = True
+        if "is_interview" not in self.model_fields_set:
+            self.is_interview = self.item_type == "event" and is_interview(self.title)
+        elif self.item_type == "task" and self.is_interview:
+            self.is_interview = False
+            self.needs_confirmation = True
+        if "move_policy" not in self.model_fields_set or self.move_policy == "automatic":
+            # Only explicit client-side consent can authorize an automatic move.
+            if self.move_policy == "automatic":
+                self.needs_confirmation = True
+            self.move_policy = "fixed" if self.item_type == "event" or exact else "proposeOnly"
         return self
 
 
 class UpdateTask(Timing):
+    # This filters the current item. No type change or permission change is allowed.
+    item_type: ItemType | None = None
     action: Literal[
         "task_started",
         "task_paused",
@@ -174,6 +205,8 @@ class UpdateTask(Timing):
 
     @model_validator(mode="after")
     def apply_timing(self) -> Self:
+        if self.item_type is None:
+            self.item_type = infer_type(self.target_description)
         if self.action == "task_snoozed" and self.duration_minutes is not None:
             raise ValueError("A snooze cannot change task effort")
         self.new_schedule_start, self.new_schedule_end = self.draft(

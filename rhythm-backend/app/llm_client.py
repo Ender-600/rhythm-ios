@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 from pydantic import ValidationError
 
+from app.item_intent import POLICY_PATTERN, split_label, split_policy
 from app.models import CreateTask, ParseRequest, ParseResponse, UpdateTask
 from app.prompts import build_system_prompt, build_user_prompt
 from app.time_intent import parse_timing
@@ -123,13 +124,16 @@ def fallback_parse(request: ParseRequest, now: datetime | None = None) -> ParseR
     update_tasks: list[UpdateTask] = []
 
     for segment in _split_segments(request.utterance):
-        update = _fallback_update(segment, now)
+        policy, content = split_policy(segment)
+        update = _fallback_update(content, now)
         if update:
             update_tasks.append(update)
             continue
 
-        parsed = parse_timing(segment, now)
-        title = _fallback_title(parsed.title) or segment
+        parsed = parse_timing(content, now)
+        explicit_type, name = split_label(parsed.title)
+        hints = {"item_type": explicit_type, "move_policy": policy}
+        title = _fallback_title(name) or segment
         if parsed.timing.deadline:
             title = re.sub(r"^(?:完成|做完|(?:complete|finish)\b)\s*", "", title, flags=re.I) or title
         create_tasks.append(
@@ -138,6 +142,7 @@ def fallback_parse(request: ParseRequest, now: datetime | None = None) -> ParseR
                 schedule_description=parsed.description,
                 schedule_start=parsed.start,
                 priority=_fallback_priority(segment),
+                **{key: value for key, value in hints.items() if value},
                 **parsed.timing.model_dump(),
             )
         )
@@ -192,7 +197,7 @@ def _parse_json_object(content: str) -> dict[str, Any]:
 
 def _split_segments(text: str) -> list[str]:
     pattern = (
-        r"\s+(?:and|then|also)\s+|[,，](?!\s*(?:必须|最晚|务必|截止|不得晚于|尽量|must by))"
+        rf"\s+(?:and|then|also)\s+|[,，](?!\s*(?:必须|最晚|务必|截止|不得晚于|尽量|must by|{POLICY_PATTERN}))"
         r"\s*(?:then|and)?\s*|[。;；\n]|然后|还要|顺便|另外|同时|接着|并且"
     )
     return [
@@ -212,9 +217,9 @@ def _fallback_update(segment: str, now: datetime) -> UpdateTask | None:
         original = segment[:move.start()]
         destination = segment[move.end():]
         if not original.strip() and re.search(r"\bto\b", destination, re.I):
-            original, destination = re.split(r"\bto\b", destination, 1, flags=re.I)
+            original, destination = re.split(r"\bto\b", destination, maxsplit=1, flags=re.I)
         parsed = parse_timing(destination, now)
-        target = _fallback_title(original or parsed.title)
+        explicit_type, target = split_label(_fallback_title(original or parsed.title))
         snooze = parsed.timing.time_kind == "unscheduled" and not parsed.timing.deadline
         delay = None
         if snooze:
@@ -222,6 +227,7 @@ def _fallback_update(segment: str, now: datetime) -> UpdateTask | None:
             parsed.timing.duration_minutes = None
         return UpdateTask(
             action="task_snoozed" if snooze else "task_rescheduled",
+            item_type=explicit_type,
             target_description=target or segment,
             title_keywords=_fallback_keywords(target),
             time_reference=_fallback_time_reference(original),
@@ -247,9 +253,10 @@ def _fallback_update(segment: str, now: datetime) -> UpdateTask | None:
             # A goal to finish by a deadline must not mark an existing task done.
             if action == "task_completed" and parse_timing(segment, now).timing.deadline:
                 return None
-            target = command[match.end():].strip()
+            explicit_type, target = split_label(command[match.end():].strip())
             return UpdateTask(
                 action=action,
+                item_type=explicit_type,
                 target_description=target or segment,
                 title_keywords=_fallback_keywords(target),
                 time_reference=_fallback_time_reference(segment),

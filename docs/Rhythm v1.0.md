@@ -49,7 +49,7 @@ flowchart TD
     Voice["语音 → Apple Speech 转写"] --> Input["Buddy 快速添加"]
     Text["键盘输入"] --> Input
     Input -->|预览安排| API["FastAPI · /api/v1/parse"]
-    API -->|已配置模型| Model["模型返回新增或更新意图"]
+    API -->|已配置模型| Model["模型返回事项类型和时间意图"]
     API -->|未配置模型| Rules["Python 规则"]
     API -->|请求失败| Local["iOS 本地解析"]
     Rules -->|普通中文指令| Local
@@ -71,7 +71,7 @@ flowchart TD
 
 1. [RhythmApp](../rhythm-ios/Rhythm/RhythmApp.swift) 创建 SwiftData 容器与 [BuddyStore](../rhythm-ios/Rhythm/Views/Buddy/BuddyStore.swift)。[MainTabView](../rhythm-ios/Rhythm/Views/MainTabView.swift) 用同一个会话连接首页、录入、日历、专注、随记和设置。
 2. [BuddyCaptureView](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureView.swift) 通过 [LLMService](../rhythm-ios/Rhythm/Services/LLMService.swift) 发送输入文本、时区与参考时间。[Context Builder](../rhythm-ios/Rhythm/Services/ContextBuilder.swift) 对普通新建请求不附带任务。「明天下午五点前完成周报」即使匹配到已有标题，也只发送新目标本身。需要操作已有任务时，先筛选标题、动作和时间相关候选，最多发送 20 条未完成任务的标题、状态、优先级和起止时间，不含本机 ID、外部日历条目或随记。语音转写依赖系统权限和识别可用性。「先放入待安排」跳过解析。
-3. [FastAPI](../rhythm-backend/app/main.py) 提供 `GET /health` 和 `POST /api/v1/parse`。[解析器](../rhythm-backend/app/llm_client.py) 调用兼容 OpenAI 的模型或走后端规则，按[响应结构](../rhythm-backend/app/models.py)返回 `create_tasks`、`update_tasks`、`confidence` 和 `source`。新版服务验证时区、参考时刻、允许窗口和时长，限制最多 20 条摘要。服务未配置模型时使用[时间规则](../rhythm-backend/app/time_intent.py)。模型响应无效时返回 502，客户端可优先采用 [BuddyLocalParser](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyLocalParser.swift)。
+3. [FastAPI](../rhythm-backend/app/main.py) 提供 `GET /health` 和 `POST /api/v1/parse`。[解析器](../rhythm-backend/app/llm_client.py) 调用兼容 OpenAI 的模型或走后端规则，按[响应结构](../rhythm-backend/app/models.py)返回 `create_tasks`、`update_tasks`、`confidence` 和 `source`。为兼容旧客户端，两个数组保留原名，数组元素可表示任务或活动。服务验证类型、权限、时区、参考时刻、允许窗口和时长，限制最多 20 条摘要。服务未配置模型时使用[时间规则](../rhythm-backend/app/time_intent.py)。模型响应无效时返回 502，客户端可优先采用 [BuddyLocalParser](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyLocalParser.swift)。
 4. [BuddyCaptureDraft](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureDraft.swift) 保存可编辑副本。指代不清时请用户选对象，提交前复查目标状态、时段、截止、时长及同批任务冲突。核对页展示期限，在修正页可以设置、取消或切换硬截止。删除逐项确认，开始和继续走专注页。模型输出没有直接写入日历的权限。[录入排程](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCapturePlanning.swift) 先按允许范围和已授权偏好生成预览，确认时重新计算。若时段或采纳依据变化，需再次核对。没有可用空档时，新任务可留待安排，改期保留原安排。
 
 ### 2.2 当前的两条排程路径
@@ -232,6 +232,8 @@ flowchart TD
 | `scheduledSlot` | 20:05–20:35 | 本次选中的时段，仍可映射到 `windowStart / windowEnd` |
 | `movePolicy` | `fixed`、`proposeOnly`、`automatic` | 分别表示手动固定、可预览调整、已授权自动移动。主动放入待安排的任务另行排除 |
 | `deadline`、`deadlinePolicy` | 今天 21:00 前必须结束 | 区分硬截止和期望时间。硬截止不自动越过，软截止有风险时明示 |
+
+**分类契约。** [服务端分类规则](../rhythm-backend/app/item_intent.py)和模型提示按每个分句识别。创建项的 `item_type` 是 `task` 或 `event`，`move_policy` 建议 `fixed` 或 `proposeOnly`，`is_interview` 表示面试活动。显式类型优先，规则先识别「准备面试」或「整理会议纪要」这样的工作。无法确定时暂拟任务，设置 `needs_confirmation`。缺少精确时段的活动也要核对。模型提出 `automatic` 时回退为安全建议并要求确认。更新项只用可选 `item_type` 筛选目标，不能改变原有类型和改期权限。
 
 **解析契约。** FastAPI 与 iOS 创建和改期结果共同支持可选的 `allowed_windows`、`duration_minutes` 和 `time_kind`，由 iOS 本地解析器生成同义字段。精确预约才用起止差表示时长。旧响应语义不明时保留原草稿让用户核对，不能从 `is_flexible` 推导出自动改期授权。
 
@@ -452,7 +454,7 @@ flowchart TD
 | 搭子有帮到用户吗？ | 按实际展示的主动邀请统计带来保留随记或采纳计划的比例，另看明确拒绝、暂停和关闭问候的比例。回复率只作参考 |
 | 用户的边界守住了吗？ | 自动移动固定项、越过硬时间窗、静默期主动打扰、重复问同一事件均作为需要修复的错误 |
 
-后端在 `rhythm-backend` 运行 `uv run --offline python -m unittest discover -s tests -v`，用[接口测试](../rhythm-backend/tests/test_parse.py)验证时间窗、时区、截止和模型异常处理。
+后端在 `rhythm-backend` 运行 `uv run --offline python -m unittest discover -s tests -v`，用[接口测试](../rhythm-backend/tests/test_parse.py)验证中英文事项分类、混合录入、改期权限、时间窗、时区、截止和模型异常处理。
 
 通过[反馈回放](../rhythm-ios/RhythmTests/FeedbackServiceTests.swift)与[反馈集成测试](../rhythm-ios/RhythmTests/FeedbackIntegrationTests.swift)核对采纳、撤销、估时、重启和清空边界。自动写入的记录没有展示时间，不计入用户主动采纳。
 

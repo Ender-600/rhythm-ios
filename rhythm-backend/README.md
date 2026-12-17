@@ -1,6 +1,6 @@
 # Rhythm intent service
 
-FastAPI turns commands into task drafts for the [Rhythm iOS app](../rhythm-ios).
+FastAPI turns commands into task and event drafts for the [Rhythm iOS app](../rhythm-ios).
 The device resolves targets, checks availability and permissions, and commits changes.
 Memory, personal planning rules and feedback records stay on the device.
 See [Rhythm v1.0](../docs/Rhythm%20v1.0.md) for the architecture.
@@ -38,6 +38,10 @@ Without a configured key the response for that request is
 {
   "create_tasks": [{
     "title": "看书",
+    "item_type": "task",
+    "move_policy": "proposeOnly",
+    "needs_confirmation": false,
+    "is_interview": false,
     "time_kind": "window",
     "allowed_windows": [{"start": "2026-12-31T19:00:00+08:00", "end": "2026-12-31T22:00:00+08:00"}],
     "duration_minutes": 30,
@@ -56,6 +60,33 @@ Without a configured key the response for that request is
 }
 ```
 
+### Item type and permissions
+
+The existing `create_tasks` and `update_tasks` arrays carry both types for backward
+compatibility. Each creation has its own type, timing and suggested move policy.
+
+| Example | `item_type` | `move_policy` | `needs_confirmation` |
+| --- | --- | --- | --- |
+| 明天下午三点面试 | event | fixed | false |
+| 明天下午三点写周报 | task | fixed | false |
+| 明天准备面试 | task | proposeOnly | false |
+| 明天下午三点开会，时间可以调整 | event | proposeOnly | false |
+| 周五晚上和朋友吃饭 | event | fixed | true |
+| 明天下午三点小王 | task | fixed | true |
+
+- A task describes work to complete. An event describes an occurrence to attend.
+  `is_interview` applies only to an interview event. Preparing or writing notes is work.
+- Every draft is reviewed before saving. `needs_confirmation` asks the client to
+  clarify an uncertain type or confirm an event start when only a window or no time was given.
+- `fixed` protects a slot. `proposeOnly` permits suggestions subject to approval.
+  Only the device can grant `automatic`. If a provider suggests it, the API returns
+  a conservative default and requires confirmation. Older provider responses without
+  type or policy use the same defaults as the deterministic parser.
+- On updates, optional `item_type` filters the original target. An update never
+  changes the target's type or move permission. Legacy action names remain in use.
+  For example, “把面试改到明天下午三点” gives `task_rescheduled` with `item_type` set
+  to `event`. The device verifies eligibility and asks for confirmation.
+
 ### Time contract
 
 - `timezone` is an IANA name (default UTC). Optional `local_time` is an ISO 8601 instant with an explicit UTC offset, converted to that zone. Without it the server clock is used.
@@ -67,8 +98,8 @@ Without a configured key the response for that request is
 
 ### Data and errors
 
-The optional `existing_tasks` list may contain up to 20 task summaries. Send only relevant candidates.
-The parser forwards the utterance and, when supplied, title, status, priority, window start and end
+The optional `existing_tasks` list may contain up to 20 item summaries. Send only relevant candidates.
+The parser forwards the utterance and, when supplied, title, `item_type`, `move_policy`, status, priority, window start and end
 to a configured provider as user data. Other fields such as private notes and identifiers are excluded.
 The rule parser supports common Chinese and English day parts, times, durations and actions.
 It does not consult calendars. Review all draft results before applying them.
