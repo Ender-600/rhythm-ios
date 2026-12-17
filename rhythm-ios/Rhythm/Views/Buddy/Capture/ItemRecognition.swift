@@ -44,13 +44,28 @@ enum ItemRecognition {
         title.range(of: #"面试|\binterviews?\b"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
-    static func policy(for type: ItemType, title: String, window: ScheduleWindow?) -> MovePolicy {
-        if title.range(of: #"固定时间|时间固定|不(?:要|能|可)(?:调整|移动|改期)|\b(fixed time|do not move)\b"#,
-                       options: [.regularExpression, .caseInsensitive]) != nil { return .fixed }
-        if title.range(of: #"可(?:以)?(?:协商|调整|改期|移动)|允许改期|时间灵活|\b(flexible|negotiable|can be moved|can be rescheduled)\b"#,
-                       options: [.regularExpression, .caseInsensitive]) != nil {
-            return .proposeOnly
+    /// Consume restrictions before looking for commands such as “改期”. A
+    /// prohibition wins even though “不可以调整” also contains “可以调整”.
+    static func splitPolicy(_ title: String) -> (policy: MovePolicy?, title: String) {
+        let change = #"\s*(?:自动)?\s*(?:调整(?:时间)?|移动|改期|协商|商量|推迟|延后)"#
+        let fixed = #"固定时间|时间固定|时间不灵活|(?:时间)?(?:不(?:要|能|可以?|允许|得)|禁止)"# + change +
+            #"|\b(?:fixed time|(?:do not|don['’]t)\s+(?:move|reschedule)|(?:not\s+|non[- ]?)(?:flexible|negotiable)|can(?:not|['’]t)\s+be\s+(?:moved|rescheduled))\b"#
+        let negotiable = #"(?:时间)?(?:可以?|允许)"# + change +
+            #"|时间灵活|\b(?:flexible|negotiable|can be moved|can be rescheduled)\b"#
+        for (policy, pattern) in [(MovePolicy.fixed, fixed), (.proposeOnly, negotiable)] {
+            if let match = title.range(of: pattern, options: [.regularExpression, .caseInsensitive]) {
+                let before = title[..<match.lowerBound]
+                let after = title[match.upperBound...]
+                let name = (before + (after.hasPrefix("的") ? after.dropFirst() : after))
+                    .trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+                return (policy, name.isEmpty ? title : name)
+            }
         }
+        return (nil, title)
+    }
+
+    static func policy(for type: ItemType, title: String, window: ScheduleWindow?) -> MovePolicy {
+        if let explicit = splitPolicy(title).policy { return explicit }
         if type == .event || (window?.start != nil && window?.isFlexible == false) { return .fixed }
         return .proposeOnly
     }

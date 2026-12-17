@@ -224,10 +224,10 @@ final class QuickAddViewModel {
             flowState = .reviewingCreate
         } else if result.totalIntentCount == 1 {
             // Single intent - go directly to review
-            if let createIntent = result.createIntents.first {
+            if !result.createIntents.isEmpty {
                 loadCreateIntent(at: 0)
                 flowState = .reviewingCreate
-            } else if let updateIntent = result.updateIntents.first {
+            } else if !result.updateIntents.isEmpty {
                 await loadUpdateIntent(at: 0, existingTasks: existingTasks)
             }
         } else {
@@ -317,7 +317,7 @@ final class QuickAddViewModel {
         }
         
         // Execute all updates
-        for (index, intent) in pendingUpdateIntents.enumerated() {
+        for index in pendingUpdateIntents.indices {
             await loadUpdateIntent(at: index, existingTasks: existingTasks)
             if selectedTaskForUpdate != nil {
                 await executeUpdateFromCurrentState()

@@ -220,7 +220,8 @@ final class LLMService {
             
             // If not an update, treat as create
             if !isUpdate && !segment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let title = extractTitleFallback(from: segment)
+                let policy = ItemRecognition.splitPolicy(segment)
+                let title = extractTitleFallback(from: policy.title)
                 let scheduleWindow = extractScheduleWindowFallback(from: segment)
                 let priority = extractPriorityFallback(from: segment)
                 
@@ -233,7 +234,7 @@ final class LLMService {
                         priority: priority,
                         note: nil,
                         rawUtterance: segment,
-                        confidence: 0.3
+                        confidence: 0.3, movePolicy: policy.policy
                     )
                     createIntents.append(intent)
                 }

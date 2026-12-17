@@ -15,6 +15,16 @@ struct ItemCaptureTests {
         #expect(rows.map(\.itemType) == [.event, .task, .task, .event])
         #expect(rows.map(\.movePolicy) == [.fixed, .fixed, .proposeOnly, .fixed])
         #expect(rows.map(\.isInterview) == [true, false, false, false])
+        let first = try #require(rows[0].start)
+        let second = try #require(rows[1].start)
+        #expect(Calendar.current.isDateInTomorrow(first))
+        #expect(Calendar.current.isDate(second, inSameDayAs: first))
+        #expect(Calendar.current.component(.hour, from: first) == 15)
+        #expect(Calendar.current.component(.hour, from: second) == 17)
+        let precise = try parse("明天下午三点面试，然后05:00写周报")
+        let morning = try #require(precise.last?.start)
+        #expect(Calendar.current.isDateInTomorrow(morning))
+        #expect(Calendar.current.component(.hour, from: morning) == 5)
         #expect(!rows[0].needsConfirmation && !rows[1].needsConfirmation)
         #expect(rows[3].needsConfirmation && !rows[3].allowedWindows.isEmpty)
         let interview = rows[0].makeTask(transcript: "", seconds: nil)
@@ -22,6 +32,37 @@ struct ItemCaptureTests {
         #expect(interview.isInterview && !interview.canAutoPlan)
         let writing = rows[1].makeTask(transcript: "", seconds: nil)
         #expect(writing.itemType == .task && writing.movePolicy == .fixed)
+    }
+
+    @Test func commaSeparatesItemsWithoutGivingTheSecondItemTheFirstTime() throws {
+        let rows = try parse("明天下午三点面试，写周报")
+        try #require(rows.count == 2)
+        #expect(rows.map(\.title) == ["面试", "写周报"])
+        #expect(rows.map(\.itemType) == [.event, .task])
+        #expect(rows.map(\.movePolicy) == [.fixed, .proposeOnly])
+        #expect(rows[0].start != nil && rows[1].start == nil)
+        #expect(rows[1].makeTask(transcript: "", seconds: nil).buddyInbox)
+        let single = try parse("明天下午三点，写周报")
+        #expect(single.count == 1 && single.first?.start != nil)
+    }
+
+    @Test func explicitPoliciesStayOnTheirOwnItemsAndNeverIssueMoveCommands() throws {
+        let rows = try parse("明天下午三点面试，不能改期，五点写周报，可以调整")
+        #expect(rows.map(\.title) == ["面试", "写周报"])
+        #expect(rows.map(\.movePolicy) == [.fixed, .proposeOnly])
+        #expect(rows.allSatisfy { $0.action == nil })
+        for restriction in ["不可以调整", "不允许改期", "不能自动调整", "不可以改期"] {
+            let report = try parse("明天下午三点写周报，\(restriction)")
+            #expect(report.map(\.title) == ["写周报"])
+            #expect(report.map(\.movePolicy) == [.fixed])
+        }
+        for restriction in ["not flexible", "not negotiable", "do not move", "cannot be rescheduled"] {
+            let report = LLMService().generateFallbackIntentResult(from: "write report tonight, \(restriction)")
+            #expect(report.createIntents.map(\.movePolicy) == [.fixed])
+            #expect(report.createIntents.first?.title == "write report tonight")
+        }
+        let flexible = LLMService().generateFallbackIntentResult(from: "write report at 3pm, flexible")
+        #expect(flexible.createIntents.map(\.movePolicy) == [.proposeOnly])
     }
 
     @Test func clearTimeDoesNotResolveAnAmbiguousType() throws {

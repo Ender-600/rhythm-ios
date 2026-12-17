@@ -14,13 +14,14 @@ enum BuddyLocalParser {
         let parts = text.replacingOccurrences(
             of: #"(?:然后|还要|接着|另外|顺便|并且|[。；;！!\n]|[，,](?=\s*(?:再|还|[今明后下周]|早上|上午|中午|下午|晚上|[0-2]?\d[:：]|[0-9一二两三四五六七八九十]{1,3}[点时])))"#,
             with: "\n", options: .regularExpression
-        ).components(separatedBy: "\n").map { clean($0) }.filter { !$0.isEmpty }
+        ).components(separatedBy: "\n").flatMap { splitItems($0) }
 
         var creates: [CreateTaskIntent] = []
         var updates: [UpdateTaskIntent] = []
         var previous: Date?
         for part in parts {
-            var title = part
+            let policy = ItemRecognition.splitPolicy(part)
+            var title = policy.title
             let due = takeDeadline(&title, now: now, calendar: calendar)
             let schedulingText = title
             let after = takeDelay(&title, now: now, calendar: calendar)
@@ -79,11 +80,30 @@ enum BuddyLocalParser {
             creates.append(CreateTaskIntent(
                 title: title.isEmpty ? part : title, scheduleWindow: window,
                 deadline: due?.date, priority: priority, note: nil, rawUtterance: part, confidence: 0.5,
-                durationMinutes: estimate, deadlineIsHard: due?.hard ?? false, explicitDuration: minutes != nil
+                durationMinutes: estimate, deadlineIsHard: due?.hard ?? false, explicitDuration: minutes != nil,
+                movePolicy: policy.policy
             ))
         }
         guard !creates.isEmpty || !updates.isEmpty else { return nil }
         return VoiceIntentResult(createIntents: creates, updateIntents: updates, rawUtterance: text, confidence: 0.5)
+    }
+
+    /// A comma can separate two items (“面试，写周报”) or introduce a
+    /// qualifier (“面试，不能改期”). Only split when both items are recognizable.
+    private static func splitItems(_ clause: String) -> [String] {
+        var items: [String] = []
+        for fragment in clause.components(separatedBy: CharacterSet(charactersIn: "，,")) {
+            let part = clean(fragment)
+            guard !part.isEmpty else { continue }
+            if let previous = items.last,
+               ItemRecognition.type(of: previous) == nil || ItemRecognition.type(of: part) == nil ||
+               part.range(of: #"^(?:必须|最晚|务必|截止|不得晚于|尽量|争取|希望)"#, options: .regularExpression) != nil {
+                items[items.count - 1] += "，" + part
+            } else {
+                items.append(part)
+            }
+        }
+        return items
     }
 
     private static func takeDeadline(_ title: inout String, now: Date, calendar: Calendar) -> (date: Date, hard: Bool)? {
@@ -145,7 +165,8 @@ enum BuddyLocalParser {
         let dayPart = extract(period, from: &expression)?.first
         var hour: Int?
         var minute = 0
-        if let time = extract(clock, from: &expression) {
+        let numericClock = extract(clock, from: &expression)
+        if let time = numericClock {
             hour = Int(time[1])
             minute = Int(time[2]) ?? 0
         } else if let time = extract(chineseClock, from: &expression) {
@@ -182,7 +203,7 @@ enum BuddyLocalParser {
         } else if relative == nil, !["今早", "今晚"].contains(dayPart), let previous {
             // “明天下午三点开会，五点跑步” shares a date and day part.
             anchor = previous
-            if dayPart == nil, let h = hour, h < 12, calendar.component(.hour, from: previous) >= 12 {
+            if dayPart == nil, numericClock == nil, let h = hour, h > 0, h < 12, calendar.component(.hour, from: previous) >= 12 {
                 hour = h + 12
             }
         }
