@@ -4,6 +4,7 @@ import SwiftData
 /// Value copies keep editing and selecting targets side-effect free until the final confirmation.
 struct BuddyCaptureDraft: Identifiable {
     let id = UUID()
+    let newTaskID = UUID()
     var title: String
     var start: Date?
     var minutes: Int
@@ -17,6 +18,9 @@ struct BuddyCaptureDraft: Identifiable {
     var isInterview = false
     var planningMessage: String?
     var preferenceIDs: [UUID] = []
+    var seriesID: UUID?
+    var estimatedFromHistory = false
+    var originalMinutes: Int?
     var userSelectedSlot = false
     var minimumStart: Date?
     var enabled = true
@@ -25,6 +29,27 @@ struct BuddyCaptureDraft: Identifiable {
     var previousStart: Date?
     var previousEnd: Date?
     var previousStatus: TaskStatus?
+    private var previousConstraints: Constraints?
+
+    private struct Constraints: Equatable {
+        let windows: [DateInterval]
+        let deadline: Date?
+        let hard: Bool
+        let explicit: Bool
+        let minutes: Int?
+        let confirmed: Bool
+        let source: ScheduleSource
+
+        init(_ task: RhythmTask) {
+            windows = task.allowedWindows
+            deadline = task.deadline
+            hard = task.deadlineIsHard
+            explicit = task.durationIsExplicit
+            minutes = task.estimatedMinutes
+            confirmed = task.buddyConfirmed
+            source = task.scheduleSource
+        }
+    }
 
     var action: TaskAction? { intent?.action }
     var isMove: Bool { action == .reschedule || action == .snooze }
@@ -126,7 +151,8 @@ struct BuddyCaptureDraft: Identifiable {
 
     func stillTargets(_ task: RhythmTask) -> Bool {
         canTarget(task) && targetID == task.id && title == task.title &&
-        previousStatus == task.status && previousStart == task.windowStart && previousEnd == task.windowEnd
+        previousStatus == task.status && previousStart == task.windowStart && previousEnd == task.windowEnd &&
+        previousConstraints == Constraints(task)
     }
 
     mutating func target(_ task: RhythmTask, now: Date = Date()) {
@@ -135,6 +161,7 @@ struct BuddyCaptureDraft: Identifiable {
         previousStart = task.windowStart
         previousEnd = task.windowEnd
         previousStatus = task.status
+        previousConstraints = Constraints(task)
         title = task.title
         minutes = task.buddyDurationMinutes
         start = task.windowStart
@@ -181,7 +208,9 @@ struct BuddyCaptureDraft: Identifiable {
 
     func makeTask(transcript: String, seconds: TimeInterval?) -> RhythmTask {
         let task = RhythmTask(title: title, utteranceText: transcript, windowStart: start, windowEnd: end, priority: priority)
-        task.estimatedMinutes = minutes
+        task.id = newTaskID
+        task.seriesID = seriesID
+        task.estimatedMinutes = start == nil && estimatedFromHistory ? originalMinutes : minutes
         task.deadline = deadline
         task.allowedWindows = allowedWindows
         task.deadlineIsHard = deadlineIsHard

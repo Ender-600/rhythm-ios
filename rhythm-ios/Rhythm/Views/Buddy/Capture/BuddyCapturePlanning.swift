@@ -5,6 +5,12 @@ extension BuddyCaptureDraft {
     @MainActor mutating func plan(in store: BuddyStore, tasks: [RhythmTask], now: Date) {
         guard enabled, action == nil || (isMove && targetID != nil) else { return }
         planningMessage = nil
+        if action == nil {
+            if originalMinutes == nil { originalMinutes = minutes }
+            let learned = durationIsExplicit ? nil : store.feedback.estimate(seriesID: seriesID)
+            estimatedFromHistory = learned != nil
+            if !durationIsExplicit { minutes = learned ?? originalMinutes ?? minutes }
+        }
         preferenceIDs = []
         if !allowedWindows.isEmpty, !userSelectedSlot {
             let first = allowedWindows.map(\.start).min() ?? now
@@ -24,6 +30,14 @@ extension BuddyCaptureDraft {
         if let deadline, let end, end > deadline {
             planningMessage = deadlineIsHard ? "超出硬截止，请修改时间。" : "这项安排会晚于期望时间。"
         }
+    }
+
+    @MainActor func recordPreview(in feedback: FeedbackService) {
+        guard (action == nil || (isMove && targetID != nil)), start != nil else { return }
+        let source: FeedbackService.EstimateSource = estimatedFromHistory ? .history :
+            (durationIsExplicit ? .explicit : .fallback)
+        feedback.propose(id: id, taskID: targetID ?? newTaskID, previousStart: previousStart,
+                         proposedStart: start, minutes: minutes, preferenceIDs: preferenceIDs, source: source)
     }
 
     var needsNewSlot: Bool {

@@ -54,6 +54,7 @@ struct BuddyCaptureView: View {
             case .parsing: parsing
             case .review:
                 BuddyReviewPage(text: text, drafts: $drafts, edit: edit, confirm: confirm, restart: restart)
+                    .onAppear { for draft in drafts { draft.recordPreview(in: store.feedback) } }
             case .edit(let index):
                 BuddyCorrectPage(text: text, item: drafts[index], cancel: back) { draft in
                     drafts[index] = draft
@@ -349,6 +350,7 @@ struct BuddyCaptureView: View {
     private func addToInbox() {
         guard !cleaned.isEmpty else { store.toast("先写一件想做的事"); return }
         let item = RhythmTask(title: cleaned, utteranceText: cleaned)
+        item.durationIsExplicit = false
         item.buddyInbox = true
         guard store.save([item], created: true) else { return }
         store.captureDraft = ""
@@ -391,7 +393,7 @@ struct BuddyCaptureView: View {
             let previous = drafts[i]
             drafts[i].plan(in: store, tasks: tasks, now: .now)
             let refreshed = drafts[i]
-            if previous.start != refreshed.start || previous.preferenceIDs != refreshed.preferenceIDs {
+            if previous.start != refreshed.start || previous.minutes != refreshed.minutes || previous.preferenceIDs != refreshed.preferenceIDs {
                 store.toast("空档或偏好有变化，请核对新的建议。")
                 return
             }
@@ -426,9 +428,17 @@ struct BuddyCaptureView: View {
         }
         store.clearMessage()
         guard changed.isEmpty || store.save(changed) else { return }
+        for draft in drafts where !draft.enabled {
+            store.feedback.respond(id: draft.id, taskID: draft.targetID ?? draft.newTaskID, accepted: false, appliedStart: nil)
+        }
         for (draft, task) in zip(edits, changed) {
             draft.recordUpdate(to: task, in: store.eventLogService)
             store.memory.recordUse(draft.preferenceIDs, at: .now)
+            if (draft.isMove || draft.action == nil) && draft.start != nil {
+                draft.recordPreview(in: store.feedback)
+                store.feedback.respond(id: draft.id, taskID: task.id, accepted: true,
+                                       appliedStart: task.windowStart, appliedMinutes: draft.minutes)
+            }
         }
         store.captureDraft = ""
         if let id = focus.first?.targetID {

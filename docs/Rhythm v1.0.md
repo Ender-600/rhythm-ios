@@ -2,7 +2,7 @@
 
 > **Rhythm 是一个以语音为主的日程搭子。** 用户说一句话，它帮忙把事情安排好。遇到值得回顾的时刻，它会挑合适的时间问一句，再把用户愿意留下的经验用到下一次安排里。
 
-**版本说明**　2026-12-17。第 2 节记录当前工作区的 iOS 搭子版与 Python 服务。第 3–9 节是 v1.0 目标设计，包含建议接口、示例和待验证的默认值。这里的 v1.0 是设计版本，尚未全部实现。
+**版本说明**　2026-12-17。第 2 节记录当前工作区的 iOS 搭子版与 Python 服务。第 3–9 节描述 v1.0 设计、已落地的第一版和验收方式。五个模块已在本机串联。锁屏主动邀请、更多偏好类型及线上效果评估仍是后续设计。
 
 [产品定位](#1-产品定位) · [当前系统](#2-当前系统) · [目标架构](#3-目标架构) · [Memory](#4-memory) · [Context Builder](#5-context-builder) · [AutoPlan](#6-autoplan) · [Proactive Policy](#7-proactive-policy) · [Feedback Loop](#8-feedback-loop) · [实施与验收](#9-实施与验收)
 
@@ -50,7 +50,11 @@ flowchart TD
     Rules -->|其他结果| Draft["本机草稿 · 核对对象和冲突"]
     Local --> Draft
     Model --> Draft
-    Draft -->|用户确认| Save["BuddyStore · 保存到 SwiftData"]
+    Draft --> Review["本机预览 · 灵活时段调用 AutoPlan"]
+    Review -->|确认并复查约束| Save["BuddyStore · 保存到 SwiftData"]
+    Review --> Decision["本机反馈 · 记录方案与实际选择"]
+    Save -->|改期、完成、跳过、重新打开| Decision
+    Decision -->|已开启且同系列有三条有效用时| Review
     Input -->|直接放入待安排| Save
     Save --> Plan["符合条件的任务进入 AutoPlan"]
     Calendar["获准读取的 Apple 日历忙时"] --> Plan
@@ -87,7 +91,7 @@ flowchart TD
 | [首页问候](../rhythm-ios/Rhythm/Views/Buddy/BuddyHome.swift) | [主动策略](../rhythm-ios/Rhythm/Services/ProactivePolicy.swift) 根据硬截止冲突、重要事项真实完成和多次主动推迟选一个话题。检查忙闲、免打扰、同日额度与用户响应 | 首版只在前台首页发起，晚点聊仅在有效期内重新评估 |
 | [本地通知](../rhythm-ios/Rhythm/Services/NotificationScheduler.swift) | 已撤下计划结束问候并清理旧通知。保留用户请求的提醒。[延后提醒](../rhythm-ios/Rhythm/Services/BuddyNotificationRouter.swift)不改变任务时间 | 锁屏主动话题尚未开启 |
 | [随记和偏好](../rhythm-ios/Rhythm/Views/Buddy/BuddyMemory.swift) | [BuddyNote](../rhythm-ios/Rhythm/Models/BuddyNote.swift) 存本机。[场景偏好](../rhythm-ios/Rhythm/Services/PlanningMemory.swift) 独立记录明确同意的面试后间隔。录入修正或任务编辑中标记面试，在预览选择只改这次或以后沿用。在「我的记忆 → 排程偏好」可调整、暂停、删除 | 目前支持面试这一种场景。原有通用休息设置仍只影响手动点「有点累」 |
-| [专注完成](../rhythm-ios/Rhythm/Views/Buddy/Tasks/BuddyFocusView.swift) | 可修正实际用时、留一句话。[EventLogService](../rhythm-ios/Rhythm/Services/EventLogService.swift) 记录完成、延后、改期等行为 | 日志缺少对应的计划版本和决策依据。未计时可能记为 0，没有跨任务估时回路 |
+| [专注完成](../rhythm-ios/Rhythm/Views/Buddy/Tasks/BuddyFocusView.swift) | 可修正实际用时、留一句话。[EventLogService](../rhythm-ios/Rhythm/Services/EventLogService.swift) 记录完成、延后、改期等行为 | [FeedbackService](../rhythm-ios/Rhythm/Services/FeedbackService.swift) 在本机关联提案、改期、撤销与完成版本。用户开启历史估时并手动指定系列后才会参考同系列用时 |
 
 ### 2.4 数据在哪里
 
@@ -127,7 +131,7 @@ flowchart TD
 | Context Builder | 解析请求已按意图筛选，见[上下文测试](../rhythm-ios/RhythmTests/ContextBuilderTests.swift) | 依据同一时刻的事实，按解析、排程、问候三种用途生成只读快照 |
 | AutoPlan | `AutoPlanEngine` 与 `BuddyAvailability` | 共用约束，返回前后差异、理由和排不下的项，计算过程不写库 |
 | Proactive Policy | [本机协调器](../rhythm-ios/Rhythm/Services/ProactiveCoordinator.swift) 与首页策略 | 统一决定静默、稍后再评估、首页展示或有条件通知 |
-| Feedback Loop | `EventLog`、`TaskScheduleChange` 和实际时长 | 关联决策与结果，分别更新时长统计、偏好候选和问候历史 |
+| Feedback Loop | 本机 `FeedbackService` 记录提案、采纳版本及任务结果。问候响应保存在主动交互记录 | 同系列有效用时影响下次建议。长期偏好仅由用户明确确认 |
 
 保留 SwiftUI、SwiftData、EventKit 与 FastAPI。建议由 `BuddyStore` 将入口事件交给本机协调器，协调器负责读取数据、调用纯函数、提交和撤销。LLM 处理自然语言和候选解释。时间冲突、授权、频率和实际写入由本机代码控制。首版可以用结构化字段和规则完成闭环，无需向量数据库、多 Agent 或模型微调。
 
@@ -353,13 +357,13 @@ sequenceDiagram
     F->>M: 更新有效观测，长期偏好变更须确认
 ```
 
-建议在本机保留三类可关联的记录。一个提案可包含多个任务，同一任务也可能多次改期。
+当前 [FeedbackService](../rhythm-ios/Rhythm/Services/FeedbackService.swift) 使用本机 UserDefaults 的独立二进制记录，分别保留最近 128 条决策和 128 条任务结果，不存标题、原话、随记或日历内容。一个批量提案共用决策 ID，按任务 ID 区分条目。同系列每次执行各建一个任务，任务 ID 同时标识这一次执行。
 
 | 记录 | 关键字段 | 用来回答 |
 | --- | --- | --- |
-| `PlanDecision` | `decisionID`、`taskID`、`occurrenceID`、版本、原时段、建议时段、估时及来源、实际生效的偏好 ID | 当时为什么这样排？ |
-| `PlanResponse` | `decisionID`、展示时间、采纳／修改／拒绝、实际提交时段、`appliedRevision` | 用户看到什么，最终选了什么？ |
-| `TaskOutcome` | `occurrenceID`、`appliedRevision`、实际开始和结束、有效分钟、测量来源、改期／跳过／撤销 | 哪一版计划真正执行了？ |
+| `PlanDecision` | 决策与任务 ID、原时段、建议时段、估时及来源、偏好 ID、可选的问候 ID、是否自动应用、展示时间 | 当时为什么这样排？ |
+| `PlanResponse` | 采纳／修改／拒绝、实际时段与时长、`appliedRevision`、后续替代或撤销 | 用户看到什么，最终选了什么？ |
+| `TaskOutcome` | 任务与决策 ID、`appliedRevision`、最后开始和结果时间、完成／跳过／重开、可选的系列、有效分钟与测量来源 | 哪一版计划真正执行了？ |
 
 如果先采纳 A 再改成 B，完成结果归到 B，A 留下「被替换」记录。撤销应关联被撤销的决策。一次事件重复送达只能算一次。问候另用 `interactionID`，从对话发起改期时再关联 `decisionID`。
 
@@ -372,6 +376,8 @@ sequenceDiagram
 | 实际耗时、推迟、拒绝或撤销 | 用时统计、是否值得询问、调整问候频率 | 推迟的原因，或用户对某类任务的长期态度 |
 
 ### 8.3 用四周周报验证估时
+
+在「隐私与数据」开启历史估时（默认关闭），再在录入修正或未完成任务的编辑页用[系列选择器](../rhythm-ios/Rhythm/Views/Buddy/Tasks/BuddySeriesPicker.swift)新建或指定同一系列。标题相似不会自动归类。关闭后不再采集系列用时或提供新估值，已确认的时段保持原样。清空记忆会删除决策与统计，保留任务本身和用户指定的系列关系。
 
 假设这些任务属于同一周报系列，用户开启了参考历史，本次没有明确指定时长。首版先用最近三次有效耗时的中位数。少于三次沿用已有可靠估时或默认 30 分钟。
 
@@ -421,7 +427,9 @@ flowchart TD
 
 后端在 `rhythm-backend` 运行 `uv run --offline python -m unittest discover -s tests -v`，用[接口测试](../rhythm-backend/tests/test_parse.py)验证时间窗、时区、截止和模型异常处理。
 
-优先扩展现有 [录入测试](../rhythm-ios/RhythmTests/BuddyCaptureTests.swift)、[排程测试](../rhythm-ios/RhythmTests/AutoPlanEngineTests.swift)、[任务测试](../rhythm-ios/RhythmTests/BuddyTaskTests.swift) 和 [搭子流程测试](../rhythm-ios/RhythmTests/BuddyFlowTests.swift)。新增决策测试应固定时钟和时区，覆盖 16:00、16:25、16:40 边界、跨午夜免打扰、跳过、无日历权限、预览后新增冲突、重复事件和撤销后再编辑。
+通过[反馈回放](../rhythm-ios/RhythmTests/FeedbackServiceTests.swift)与[反馈集成测试](../rhythm-ios/RhythmTests/FeedbackIntegrationTests.swift)核对采纳、撤销、估时、重启和清空边界。自动写入的记录没有展示时间，不计入用户主动采纳。
+
+继续使用 [录入测试](../rhythm-ios/RhythmTests/BuddyCaptureTests.swift)、[排程测试](../rhythm-ios/RhythmTests/AutoPlanEngineTests.swift)、[任务测试](../rhythm-ios/RhythmTests/BuddyTaskTests.swift) 和 [搭子流程测试](../rhythm-ios/RhythmTests/BuddyFlowTests.swift)。新增决策测试应固定时钟和时区，覆盖 16:00、16:25、16:40 边界、跨午夜免打扰、跳过、无日历权限、预览后新增冲突、重复事件和撤销后再编辑。
 
 ### 9.4 仓库阅读地图
 
@@ -430,6 +438,6 @@ flowchart TD
 | [产品愿景](product-vision.md) | 为什么从真实生活情境、日程和主动对话切入 |
 | [搭子版 iOS](buddy-ios.md) | 当前原生界面、52 个设计状态、业务边界与验证记录 |
 | [iOS README](../rhythm-ios/README.md) · [Backend README](../rhythm-backend/README.md) | 工程启动和早期设计背景。现行接口以 FastAPI 路由和请求模型为准 |
-| [Design Lab 交互说明](../rhythm-design-lab/DESIGN.md) · [原型规则](../rhythm-design-lab/lib/rhythm.ts) | 在浏览器里体验偏好、方案对比与撤销。原型独立于原生 App，演示结果不代表 iOS 已实现 |
+| 独立仓库 `rhythm-design-lab` 中的 `DESIGN.md` 和 `lib/rhythm.ts` | 在浏览器里体验偏好、方案对比与撤销。原型独立于原生 App，演示结果不代表 iOS 已实现 |
 
 后续模块上线时，把已验证的行为和测试入口更新到第 2 节，保留尚待验证的假设与产品例子。这样可以沿着同一个用户场景比较当前行为和下一步目标。

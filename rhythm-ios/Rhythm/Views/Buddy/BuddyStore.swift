@@ -25,6 +25,7 @@ final class BuddyStore {
     let syncService: SyncService
     let autoPlanService: AutoPlanService
     let memory: PlanningMemory
+    let feedback: FeedbackService
     let defaults: UserDefaults
     private let isolated: Bool
     var path: [BuddyRoute] = []
@@ -84,6 +85,7 @@ final class BuddyStore {
         self.context = context
         self.defaults = defaults
         self.memory = PlanningMemory(defaults: defaults)
+        self.feedback = FeedbackService(defaults: defaults)
         self.isolated = isolated
         notificationScheduler.isolated = isolated
         let auth = AuthService()
@@ -118,11 +120,31 @@ final class BuddyStore {
             guard let self else { return [] }
             return ContextBuilder.recoveryGaps(tasks: tasks, memory: self.memory, now: now)
         }
+        autoPlanService.historyEstimate = { [weak self] task in
+            self?.feedback.estimate(seriesID: task.seriesID)
+        }
+        autoPlanService.didApply = { [weak self] task, result, old, _, restored in
+            guard let self else { return }
+            if restored {
+                self.feedback.undo(taskID: task.id)
+            } else if let plan = self.autoPlanService.lastAppliedProposal {
+                self.memory.recordUse(result.preferenceIDs, at: .now)
+                self.feedback.propose(id: plan.decisionID, taskID: task.id, previousStart: old,
+                    proposedStart: result.windowStart, minutes: task.buddyDurationMinutes,
+                    preferenceIDs: result.preferenceIDs, source: self.estimateSource(for: task), automatic: true)
+                self.feedback.respond(id: plan.decisionID, taskID: task.id, accepted: true, appliedStart: task.windowStart)
+            }
+        }
         configurePlanner()
         if !isolated {
             notificationRouter.store = self
             UNUserNotificationCenter.current().delegate = notificationRouter
         }
+    }
+
+    func estimateSource(for task: RhythmTask) -> FeedbackService.EstimateSource {
+        if task.durationIsExplicit { return .explicit }
+        return feedback.estimate(seriesID: task.seriesID) == nil ? .fallback : .history
     }
 
     func prepare() {
@@ -234,6 +256,10 @@ final class BuddyStore {
         }
         for task in tasks {
             if created || inserted.contains(task.id) { eventLogService.logTaskCreated(task) }
+            if task.status == .done {
+                if task.skippedAt != nil { feedback.skip(task) }
+                else { feedback.complete(task) }
+            }
             if !isolated, exportEnabled, task.windowStart != nil, task.status != .done,
                task.appleCalendarEventIdentifier == nil || calendarService.accessLevel.canRead {
                 do {
@@ -303,8 +329,10 @@ final class BuddyStore {
         do {
             try context.delete(model: BuddyNote.self)
             try context.save()
-            memory.clear(at: .now)
-            proactiveCoordinator.reset(at: .now)
+            let resetTime = Date()
+            memory.clear(at: resetTime)
+            feedback.clear(at: resetTime)
+            proactiveCoordinator.reset(at: resetTime)
             lastGreeting = nil
             remember = false
             bufferMinutes = 15

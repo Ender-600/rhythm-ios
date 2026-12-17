@@ -41,6 +41,7 @@ struct BuddyTaskPlan: View {
         let deadline: Date?
         let deadlineIsHard: Bool
         let isInterview: Bool
+        let seriesID: UUID?
         let status: TaskStatus
 
         init(_ item: RhythmTask, remember: Bool) {
@@ -58,6 +59,7 @@ struct BuddyTaskPlan: View {
             deadline = item.deadline
             deadlineIsHard = item.deadlineIsHard
             isInterview = item.isInterview
+            seriesID = item.seriesID
             status = item.status
         }
 
@@ -107,6 +109,9 @@ struct BuddyTaskPlan: View {
     @State private var usedPreferences: [UUID] = []
     @State private var proposalAnchor: Date?
     @State private var proposalIssue: AutoPlanIssue?
+    @State private var selectedSeries: UUID?
+    @State private var decisionID = UUID()
+    @State private var learnedMinutes: Int?
     @State private var greetingID: UUID?
     @State private var collision: BuddyBusyTime?
     @State private var alternative: Date?
@@ -191,7 +196,7 @@ struct BuddyTaskPlan: View {
         case .preview:
             BuddyPrimary(schedulingFromInbox ? "加入日程" : "就这样调整", icon: "checkmark", action: apply)
                 .accessibilityIdentifier("task.confirm")
-            BuddySecondary(schedulingFromInbox ? "再想想" : "保留原安排") { store.back() }
+            BuddySecondary(schedulingFromInbox ? "再想想" : "保留原安排", action: rejectSuggestion)
         case .conflict:
             if let alternative {
                 BuddyPrimary("采用 \(shortLabel(alternative)) 的安排") {
@@ -205,7 +210,7 @@ struct BuddyTaskPlan: View {
             }
         case .tomorrow:
             BuddyPrimary("确认调整", action: apply)
-            BuddySecondary("保留原安排", action: back)
+            BuddySecondary("保留原安排", action: rejectSuggestion)
         case .receipt:
             BuddyPrimary("查看日程") { store.showCalendar(start) }
             BuddySecondary("撤销调整", action: undo)
@@ -226,6 +231,23 @@ struct BuddyTaskPlan: View {
         issue = ""
         if phase != next && phase != .loading { history.append(phase) }
         phase = next
+        if next == .preview || next == .tomorrow {
+            decisionID = UUID()
+            recordProposal()
+        }
+    }
+
+    private func recordProposal() {
+        let fromHistory = learnedMinutes != nil
+        let source: FeedbackService.EstimateSource = fromHistory ? .history : (item.durationIsExplicit ? .explicit : .fallback)
+        store.feedback.propose(id: decisionID, taskID: item.id, previousStart: item.windowStart,
+            proposedStart: start, minutes: targetMinutes, preferenceIDs: usedPreferences,
+            interactionID: restRequest?.interactionID, source: source)
+    }
+
+    private func rejectSuggestion() {
+        store.feedback.respond(id: decisionID, taskID: item.id, accepted: false, appliedStart: nil)
+        store.back()
     }
 
     private func back() {
@@ -239,6 +261,7 @@ struct BuddyTaskPlan: View {
         original = Original(item, remember: store.remember)
         remember = store.remember
         interview = item.isInterview
+        selectedSeries = item.seriesID
         memoryRevision = store.memory.revision
         name = item.title
         notes = item.notes ?? ""
@@ -290,7 +313,10 @@ struct BuddyTaskPlan: View {
             setSlot(earliest, minutes: item.buddyDurationMinutes)
             if showConflictIfNeeded(available) { return }
         }
-        let proposal = available.proposal(from: earliest, minutes: item.buddyDurationMinutes, preserveStart: !schedulingFromInbox)
+        if schedulingFromInbox && !item.durationIsExplicit {
+            learnedMinutes = store.feedback.estimate(seriesID: item.seriesID)
+        }
+        let proposal = available.proposal(from: earliest, minutes: learnedMinutes ?? item.buddyDurationMinutes, preserveStart: !schedulingFromInbox)
         guard let proposed = proposal.windowStart else {
             unavailableReason(proposal.issue == .deadlineConflict ? "截止前没有完整空档，请修改条件。" : "允许的时间里没有足够长的空档。")
             return
@@ -298,7 +324,7 @@ struct BuddyTaskPlan: View {
         proposalAnchor = earliest
         usedPreferences = proposal.preferenceIDs
         proposalIssue = proposal.issue
-        setSlot(proposed, minutes: item.buddyDurationMinutes)
+        setSlot(proposed, minutes: learnedMinutes ?? item.buddyDurationMinutes)
         move(.preview)
     }
 
@@ -388,6 +414,7 @@ struct BuddyTaskPlan: View {
               item.scheduleSource == original.source, item.status == original.status,
               item.allowedWindows == original.allowedWindows, item.deadline == original.deadline,
               item.deadlineIsHard == original.deadlineIsHard, item.isInterview == original.isInterview,
+              item.seriesID == original.seriesID, item.durationIsExplicit == original.durationIsExplicit,
               item.buddyConfirmed == original.confirmed, item.estimatedMinutes == original.estimate,
               (isEdit || memoryRevision == store.memory.revision) else {
             store.back()
@@ -408,6 +435,10 @@ struct BuddyTaskPlan: View {
                 return
             }
             if let anchor = proposalAnchor {
+                if schedulingFromInbox && !item.durationIsExplicit && store.feedback.estimate(seriesID: item.seriesID) != learnedMinutes {
+                    unavailableReason("历史估时有变化，请重新查看建议。")
+                    return
+                }
                 let refreshed = schedule(from: anchor).proposal(from: anchor, minutes: targetMinutes, preserveStart: !schedulingFromInbox)
                 guard store.flexible, refreshed.windowStart == start, refreshed.preferenceIDs == usedPreferences,
                       start >= (cal.dateInterval(of: .minute, for: .now)?.start ?? Date.now) else {
@@ -424,13 +455,14 @@ struct BuddyTaskPlan: View {
                 }
                 item.allowedWindows = []
             }
-            if targetMinutes != item.buddyDurationMinutes { item.durationIsExplicit = true }
+            if targetMinutes != item.buddyDurationMinutes && learnedMinutes == nil { item.durationIsExplicit = true }
         }
         if isEdit {
             item.title = name
             item.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : notes
             item.priority = priority
             item.isInterview = interview
+            item.seriesID = selectedSeries
             if Int(minutes) != item.buddyDurationMinutes { item.durationIsExplicit = true }
         }
         if source == .snooze {
@@ -452,6 +484,14 @@ struct BuddyTaskPlan: View {
             item.buddyInbox = false
         }
         guard store.save([item]) else { return }
+        if changed {
+            if !store.feedback.decisions.contains(where: { $0.id == decisionID }) {
+                store.feedback.propose(id: decisionID, taskID: item.id, previousStart: original.start,
+                    proposedStart: start, minutes: targetMinutes, preferenceIDs: usedPreferences,
+                    interactionID: restRequest?.interactionID, source: .explicit)
+            }
+            store.feedback.respond(id: decisionID, taskID: item.id, accepted: true, appliedStart: start, appliedMinutes: targetMinutes)
+        }
         if requestedMove { store.captureDraft = "" }
         if source == .snooze {
             let option = choice ?? .custom(Int(start.timeIntervalSinceNow / 60))
@@ -478,7 +518,8 @@ struct BuddyTaskPlan: View {
     private func undo() {
         guard let original else { return }
         guard item.windowStart == start, item.windowEnd == end,
-              item.status != .done, item.scheduleSource != .manual else {
+              item.status == original.status, item.scheduleSource != .manual,
+              store.feedback.decisions.contains(where: { $0.taskID == item.id && $0.id == decisionID && $0.active }) else {
             store.toast("安排已经变动，无法撤销。")
             return
         }
@@ -487,6 +528,7 @@ struct BuddyTaskPlan: View {
         logChange(from: previousStart, until: previousEnd, restored: true)
         guard store.save([item]) else { return }
         store.eventLogService.logTaskRescheduled(item)
+        store.feedback.undo(taskID: item.id, decisionID: decisionID)
         if reflectsPreference && restRequest == nil { store.remember = original.remember }
         if let old = original.start { store.showCalendar(old) }
         else { store.home(); store.push(.inbox) }
@@ -526,6 +568,7 @@ private extension BuddyTaskPlan {
             }
             Toggle("标记为面试", isOn: $interview).tint(BuddyStyle.ink)
                 .accessibilityIdentifier("task.interview")
+            if store.feedback.historyEnabled && item.status != .done { BuddySeriesPicker(selection: $selectedSeries) }
             label("优先级")
             HStack(spacing: 8) {
                 ForEach([TaskPriority.low, .normal, .urgent], id: \.self) { level in
@@ -732,6 +775,9 @@ private extension BuddyTaskPlan {
             }
         }
         Spacer(minLength: 0)
+        if let learnedMinutes {
+            Text("同系列最近三次有效用时的中位数为 \(learnedMinutes) 分钟。").font(.footnote)
+        }
         if proposalIssue == .late || (item.deadline.map { end > $0 } ?? false) {
             Text("此安排会超过原定截止时间").font(.footnote).foregroundStyle(.orange)
         }

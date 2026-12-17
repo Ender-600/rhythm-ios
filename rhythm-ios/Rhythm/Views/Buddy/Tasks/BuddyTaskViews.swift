@@ -387,7 +387,10 @@ private struct BuddyTaskDetail: View {
         item.openedAt = nil
         item.totalActiveSeconds = 0
         item.actualMinutes = nil
-        if store.save([item]) { store.toast("已恢复任务") }
+        if store.save([item]) {
+            store.feedback.reopen(taskID: item.id)
+            store.toast("已恢复任务")
+        }
     }
 }
 

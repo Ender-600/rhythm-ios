@@ -111,7 +111,7 @@ struct BuddyPermissions: View {
                             return granted
                         }
                     }))
-                BuddyToggle(icon: "bell", title: "通知", caption: "按你的设置发送任务提醒和问候。", isOn: Binding(
+                BuddyToggle(icon: "bell", title: "通知", caption: "按你的设置发送任务提醒。主动问候只在首页出现。", isOn: Binding(
                     get: { store.notificationsEnabled && store.notificationScheduler.isAuthorized },
                     set: { enable in
                         if !enable { store.notificationsEnabled = false; store.updateNotifications(); return }
@@ -242,15 +242,19 @@ struct BuddyPrivacy: View {
             BuddyHint("由你决定留下什么\n随记只保存在这台设备上。")
             VStack(spacing: 5) {
                 BuddyRow(icon: "iphone", title: "设备访问权限", detail: "语音、通知和日历") { store.push(.permissions) }
-                BuddyToggle(icon: "clock.arrow.circlepath", title: "允许使用排程偏好", caption: "仅使用你主动选择的时间", isOn: $store.remember)
+                BuddyToggle(icon: "clock.arrow.circlepath", title: "记住通用休息时长", caption: "仅在你点「有点累」时使用", isOn: $store.remember)
+                BuddyToggle(icon: "timer", title: "参考同系列历史用时", caption: "在编辑任务时指定系列，按最近三次有效用时估算。", isOn: Binding(
+                    get: { store.feedback.historyEnabled },
+                    set: { store.feedback.historyEnabled = $0; store.autoPlanService.requestReplan() }
+                ))
                 BuddyRow(icon: "book", title: "随记与记忆", detail: "\(notes.count) 条记录") { store.push(.memory) }
             }
             Text("快速添加时，转写或输入内容及匹配所需的任务信息会发给配置的解析服务。开启云同步后，任务和操作日志会上传。系统日历中的原有活动只读展示。")
                 .font(.footnote).lineSpacing(3).foregroundStyle(BuddyStyle.muted)
             if confirm {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("清空 \(notes.count) 条随记和排程偏好？").font(.headline)
-                    Text("保留日程和账号。清空后无法撤销。").font(.subheadline)
+                    Text("清空 \(notes.count) 条随记、排程偏好和反馈记录？").font(.headline)
+                    Text("同时清除问候历史和用时统计。保留日程和账号。清空后无法撤销。").font(.subheadline)
                     HStack {
                         BuddySecondary("保留") { confirm = false }
                         Button("确定清空", role: .destructive) { store.clearNotes() }

@@ -164,6 +164,7 @@ struct BuddyReviewPage: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(subtitle(item)).font(.footnote.weight(.medium)).foregroundStyle(BuddyStyle.muted)
                         Text(item.title).font(.headline).multilineTextAlignment(.leading)
+                        if item.estimatedFromHistory { Text("同系列估时 \(item.minutes) 分钟").font(.footnote) }
                         if let message = item.planningMessage {
                             Text(message).font(.footnote).foregroundStyle(BuddyStyle.muted)
                         }
@@ -193,6 +194,7 @@ struct BuddyReviewPage: View {
 }
 
 struct BuddyCorrectPage: View {
+    @Environment(BuddyStore.self) private var store
     let text: String
     let cancel: () -> Void
     let done: (BuddyCaptureDraft) -> Void
@@ -235,6 +237,7 @@ struct BuddyCorrectPage: View {
                 }
             } else { length }
             if edited.action == nil {
+                if store.feedback.historyEnabled { BuddySeriesPicker(selection: $edited.seriesID) }
                 Toggle("标记为面试", isOn: $edited.isInterview).tint(BuddyStyle.ink).padding(.horizontal, 10)
             }
             Text("原话").font(.subheadline.weight(.semibold)).foregroundStyle(BuddyStyle.muted)
