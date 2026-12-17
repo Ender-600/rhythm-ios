@@ -110,6 +110,18 @@ class ParseTests(unittest.TestCase):
         self.assertIsNone(delay["duration_minutes"])
         self.assertFalse(delay["title_keywords"])
 
+    def test_deadline_in_a_goal_is_not_a_completion_event(self):
+        for utterance in ("必须在明天下午五点前完成周报半小时", "完成周报，必须在明天17:00前"):
+            result = self.parse(utterance)
+            self.assertEqual(result["update_tasks"], [])
+            task, = result["create_tasks"]
+            self.assertEqual(task["title"], "周报")
+            self.assertTrue(task["deadline_is_hard"])
+            self.assertIsNone(task["schedule_start"])
+            self.assertEqual(task["deadline"], "2027-01-01T17:00:00+08:00")
+        done, = self.parse("完成周报")["update_tasks"]
+        self.assertEqual(done["action"], "task_completed")
+
     def test_hard_deadline_and_soft_target_are_distinct(self):
         a, b = self.parse("必须在明天下午五点前交周报，然后尽量在今天17:00前写报告")["create_tasks"]
         self.assertEqual(a["deadline"], "2027-01-01T17:00:00+08:00")

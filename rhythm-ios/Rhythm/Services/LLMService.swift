@@ -88,10 +88,10 @@ final class LLMService {
 #endif
         do {
             let response = try await callBackend(utterance: utterance, existingTasks: existingTasks)
-            // The backend's unconfigured parser only knows broad day parts.
+            // Keep structured clock ranges and deadlines. For simple Chinese utterances the device also handles follow-up actions.
             if response.source == "backend_fallback",
-               !(response.createTasks ?? []).contains(where: { $0.deadline != nil }),
-               !(response.updateTasks ?? []).contains(where: { $0.deadline != nil }),
+               !(response.createTasks ?? []).contains(where: { $0.deadline != nil || $0.timeKind == "window" }),
+               !(response.updateTasks ?? []).contains(where: { $0.deadline != nil || $0.timeKind == "window" }),
                let parsed = BuddyLocalParser.parse(utterance) {
                 return parsed
             }

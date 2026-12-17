@@ -42,6 +42,21 @@ struct TimeIntentTests {
         #expect(row.allowedWindows.first?.duration == 10800)
     }
 
+    @Test func offlineDeadlineIsNotAnAppointmentOrACompletion() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = try #require(TimeZone(secondsFromGMT: 8 * 3600))
+        let now = try #require(cal.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 9)))
+        let intents = try #require(BuddyLocalParser.parse("必须在明天下午五点前完成周报半小时", now: now, calendar: cal))
+        let due = try #require(cal.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 17)))
+        let draft = try #require(BuddyCaptureDraft.prepare(intents, tasks: []).first)
+        #expect(intents.updateIntents.isEmpty && draft.start == nil && draft.title == "周报")
+        #expect(draft.minutes == 30 && draft.deadline == due && draft.deadlineIsHard)
+        let soft = try #require(BuddyLocalParser.parse("明天上午写报告尽量在明天17:00前", now: now, calendar: cal))
+        let second = try #require(BuddyCaptureDraft.prepare(soft, tasks: []).first)
+        #expect(second.deadline == due && !second.deadlineIsHard)
+        #expect(second.title == "写报告" && second.allowedWindows.first?.duration == 10800)
+    }
+
     @Test func legacyWindowsAndUndo() throws {
         let raw = """
         {"confidence":0.9,"create_tasks":[{"title":"看书","is_flexible":true,

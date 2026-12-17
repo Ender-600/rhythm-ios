@@ -21,25 +21,31 @@ enum BuddyLocalParser {
         var previous: Date?
         for part in parts {
             var title = part
+            let due = takeDeadline(&title, now: now, calendar: calendar)
+            let schedulingText = title
             let after = takeDelay(&title, now: now, calendar: calendar)
             let minutes = takeDuration(&title)
             let date = after.map { (start: $0, flexible: false) }
                 ?? takeTime(&title, now: now, calendar: calendar, previous: previous)
             if let start = date.start { previous = start }
             let windows = date.start.flatMap { start -> [DateInterval]? in
-                guard date.flexible, !part.contains("左右") else { return nil }
+                guard date.flexible, !schedulingText.contains("左右") else { return nil }
                 let range: (Int, Int)
-                if ["晚上","今晚","明晚","傍晚"].contains(where: part.contains) { range = (19, 22) }
-                else if ["早上","早晨","上午","明早","今早"].contains(where: part.contains) { range = (9, 12) }
-                else if part.contains("下午") { range = (13, 17) }
-                else if part.contains("中午") { range = (12, 14) }
-                else if part.contains("凌晨") { range = (0, 6) }
+                if ["晚上","今晚","明晚","傍晚"].contains(where: schedulingText.contains) { range = (19, 22) }
+                else if ["早上","早晨","上午","明早","今早"].contains(where: schedulingText.contains) { range = (9, 12) }
+                else if schedulingText.contains("下午") { range = (13, 17) }
+                else if schedulingText.contains("中午") { range = (12, 14) }
+                else if schedulingText.contains("凌晨") { range = (0, 6) }
                 else { return calendar.dateInterval(of: .day, for: start).map { [$0] } }
                 guard let a = calendar.date(bySettingHour: range.0, minute: 0, second: 0, of: start),
                       let b = calendar.date(bySettingHour: range.1, minute: 0, second: 0, of: start) else { return nil }
                 return [DateInterval(start: a, end: b)]
             }
             title = stripPrefix(title)
+            if due != nil {
+                // “五点前完成周报” describes a goal. It must never complete an existing task.
+                title = title.replacingOccurrences(of: "^(完成|做完)", with: "", options: .regularExpression)
+            }
             if let action = takeAction(&title, isAbsolute: date.start != nil) {
                 let key = stripPrefix(title)
                 let target = TaskTargetQuery(
@@ -50,7 +56,8 @@ enum BuddyLocalParser {
                     snoozeDuration: action == .snooze ? minutes.map { Double($0) * 60 } : nil,
                     snoozeUntil: date.start,
                     newSchedule: date.start.map { ScheduleWindow(start: $0, end: nil, label: part, isFlexible: date.flexible, allowedWindows: windows) },
-                    reason: nil, durationMinutes: action == .reschedule ? minutes : nil
+                    reason: nil, durationMinutes: action == .reschedule ? minutes : nil,
+                    deadline: due?.date, deadlineIsHard: due?.hard
                 )
                 updates.append(UpdateTaskIntent(
                     action: action, targetQuery: target, parameters: params, rawUtterance: part, confidence: 0.5
@@ -69,12 +76,26 @@ enum BuddyLocalParser {
                 (part.contains("紧急") || part.contains("重要") ? .urgent : .normal)
             creates.append(CreateTaskIntent(
                 title: title.isEmpty ? part : title, scheduleWindow: window,
-                deadline: nil, priority: priority, note: nil, rawUtterance: part, confidence: 0.5,
-                durationMinutes: estimate, explicitDuration: minutes != nil
+                deadline: due?.date, priority: priority, note: nil, rawUtterance: part, confidence: 0.5,
+                durationMinutes: estimate, deadlineIsHard: due?.hard ?? false, explicitDuration: minutes != nil
             ))
         }
         guard !creates.isEmpty || !updates.isEmpty else { return nil }
         return VoiceIntentResult(createIntents: creates, updateIntents: updates, rawUtterance: text, confidence: 0.5)
+    }
+
+    private static func takeDeadline(_ title: inout String, now: Date, calendar: Calendar) -> (date: Date, hard: Bool)? {
+        let day = #"今天|今日|明天|明日|后天|[下本这]?(?:周|礼拜|星期)[一二三四五六日天]|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号]"#
+        let when = "(?:(?:\(day))?\\s*(?:\(period))?\\s*(?:\(clock)|\(chineseClock)))"
+        let hard = "必须|务必|最晚|截止到?|不得晚于"
+        var remainder = title
+        let marked = "(?:\(hard))(?:在|于)?\\s*\(when)\\s*(?:之?前|为止)?"
+        let before = "(?:(?:尽量|希望|争取)?(?:在|于)?)\(when)\\s*(?:之?前|为止)"
+        guard var match = extract(marked + "|" + before, from: &remainder)?.first else { return nil }
+        let isHard = title.range(of: hard, options: .regularExpression) != nil
+        guard let due = takeTime(&match, now: now, calendar: calendar, previous: nil).start else { return nil }
+        title = clean(remainder.replacingOccurrences(of: hard, with: "", options: .regularExpression))
+        return (due, isHard)
     }
 
     private static func takeAction(_ text: inout String, isAbsolute: Bool) -> TaskAction? {

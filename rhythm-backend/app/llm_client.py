@@ -130,6 +130,8 @@ def fallback_parse(request: ParseRequest, now: datetime | None = None) -> ParseR
 
         parsed = parse_timing(segment, now)
         title = _fallback_title(parsed.title) or segment
+        if parsed.timing.deadline:
+            title = re.sub(r"^(?:完成|做完|(?:complete|finish)\b)\s*", "", title, flags=re.I) or title
         create_tasks.append(
             CreateTask(
                 title=title,
@@ -242,6 +244,9 @@ def _fallback_update(segment: str, now: datetime) -> UpdateTask | None:
     for pattern, action in mappings:
         match = re.match(rf"(?:{pattern})(?![A-Za-z])", command, re.I)
         if match:
+            # A goal to finish by a deadline must not mark an existing task done.
+            if action == "task_completed" and parse_timing(segment, now).timing.deadline:
+                return None
             target = command[match.end():].strip()
             return UpdateTask(
                 action=action,

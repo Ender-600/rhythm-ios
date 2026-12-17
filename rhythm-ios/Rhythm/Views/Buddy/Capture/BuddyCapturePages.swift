@@ -164,6 +164,10 @@ struct BuddyReviewPage: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(subtitle(item)).font(.footnote.weight(.medium)).foregroundStyle(BuddyStyle.muted)
                         Text(item.title).font(.headline).multilineTextAlignment(.leading)
+                        if let deadline = item.deadline {
+                            Text((item.deadlineIsHard ? "必须完成于 " : "期望完成于 ") + BuddyStyle.stamp(deadline))
+                                .font(.footnote).foregroundStyle(BuddyStyle.muted)
+                        }
                         if item.estimatedFromHistory { Text("同系列估时 \(item.minutes) 分钟").font(.footnote) }
                         if let message = item.planningMessage {
                             Text(message).font(.footnote).foregroundStyle(BuddyStyle.muted)
@@ -236,6 +240,20 @@ struct BuddyCorrectPage: View {
                     length
                 }
             } else { length }
+            if edited.action == nil || edited.isMove {
+                Toggle("设置完成期限", isOn: Binding(
+                    get: { edited.deadline != nil },
+                    set: { enabled in
+                        edited.deadline = enabled ? start.addingTimeInterval(Double(edited.minutes) * 60) : nil
+                        if !enabled { edited.deadlineIsHard = false }
+                    }
+                )).tint(BuddyStyle.ink).padding(.horizontal, 10)
+                if let date = edited.deadline {
+                    DatePicker("期限", selection: Binding(get: { edited.deadline ?? date }, set: { edited.deadline = $0 }))
+                        .padding(.horizontal, 10)
+                    Toggle("必须在期限前完成", isOn: $edited.deadlineIsHard).tint(BuddyStyle.ink).padding(.horizontal, 10)
+                }
+            }
             if edited.action == nil {
                 if store.feedback.historyEnabled { BuddySeriesPicker(selection: $edited.seriesID) }
                 Toggle("标记为面试", isOn: $edited.isInterview).tint(BuddyStyle.ink).padding(.horizontal, 10)
@@ -254,7 +272,7 @@ struct BuddyCorrectPage: View {
                     return
                 }
                 edited.title = title
-                if edited.start != start || !scheduled {
+                if (scheduled && edited.start != start) || (!scheduled && edited.start != nil) {
                     edited.flexible = false
                     edited.userSelectedSlot = true
                     edited.allowedWindows = []
