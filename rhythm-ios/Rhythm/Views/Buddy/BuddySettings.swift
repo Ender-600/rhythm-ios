@@ -249,7 +249,7 @@ struct BuddyPrivacy: View {
                 ))
                 BuddyRow(icon: "book", title: "随记与记忆", detail: "\(notes.count) 条记录") { store.push(.memory) }
             }
-            Text("快速添加时，转写或输入内容及匹配所需的任务信息会发给配置的解析服务。开启云同步后，任务和操作日志会上传。系统日历中的原有活动只读展示。")
+            Text("快速添加时，转写或输入内容及匹配所需的任务或活动摘要会发给配置的解析服务。开启云同步后，任务、活动和操作日志会上传。出席确认和估时历史保存在本机。系统日历中的原有活动只读展示。")
                 .font(.footnote).lineSpacing(3).foregroundStyle(BuddyStyle.muted)
             if confirm {
                 VStack(alignment: .leading, spacing: 10) {

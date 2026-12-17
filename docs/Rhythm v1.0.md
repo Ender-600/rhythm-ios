@@ -69,7 +69,7 @@ flowchart TD
     Calendar["获准读取的 Apple 日历忙时"] --> Plan
     Save --> Effects["更新界面、提醒和可选日历导出"]
     Plan -->|时段有变化| Effects
-    Save -.->|登录且开启云同步| Cloud["Supabase · 任务和操作日志"]
+    Save -.->|登录且开启云同步| Cloud["Supabase · 事项和操作日志"]
 ```
 
 1. [RhythmApp](../rhythm-ios/Rhythm/RhythmApp.swift) 创建 SwiftData 容器与 [BuddyStore](../rhythm-ios/Rhythm/Views/Buddy/BuddyStore.swift)。[MainTabView](../rhythm-ios/Rhythm/Views/MainTabView.swift) 用同一个会话连接首页、录入、日历、专注、随记和设置。
@@ -108,9 +108,9 @@ flowchart TD
 
 ### 2.4 数据在哪里
 
-- **本机**保存任务、原始输入、标签、变更、操作日志和随记。部分偏好在 `UserDefaults`。系统日历读取与写入分别控制，删除本机任务可能留下已导出的 Apple 日历副本。[CalendarService](../rhythm-ios/Rhythm/Services/CalendarService.swift) 在本机保存导出的修改时间与内容摘要，用于复查版本，不另存外部事件备注。已有导出丢失、被修改、改为重复活动或无法读取核验时，保留本机安排，停止覆盖或重建。
-- **解析**与**云同步**相互独立。关闭同步后，点「预览安排」仍可能把输入和任务摘要送到解析服务。Apple Speech 也未强制仅在设备上识别。
-- **可选云同步**由 iOS [SyncService](../rhythm-ios/Rhythm/Services/SyncService.swift) 直连 Supabase。登录、联网并开启后上传有变化的任务与事件日志，当前未实现完整双向同步。新任务可能带 `utterance_text`，日志元数据可能含标题。随记与搭子偏好不在这条上传路径中。
+- **本机**保存任务、活动、出席结果、原始输入、标签、变更、操作日志和随记。部分偏好在 `UserDefaults`。系统日历读取与写入分别控制，删除本机任务可能留下已导出的 Apple 日历副本。[CalendarService](../rhythm-ios/Rhythm/Services/CalendarService.swift) 在本机保存导出的修改时间与内容摘要，用于复查版本，不另存外部事件备注。已有导出丢失、被修改、改为重复活动或无法读取核验时，保留本机安排，停止覆盖或重建。
+- **解析**与**云同步**相互独立。关闭同步后，点「预览安排」仍可能把输入和相关事项摘要送到解析服务。Apple Speech 也未强制仅在设备上识别。
+- **可选云同步**由 iOS [SyncService](../rhythm-ios/Rhythm/Services/SyncService.swift) 直连 Supabase。登录、联网并开启后，向 `tasks` 上传有变化的任务与活动，向 `event_logs` 上传操作日志。当前未实现完整双向同步。新事项可能带 `utterance_text`，日志元数据可能含标题。活动出席或取消结果、随记、偏好和估时历史留在本机。
 
 ## 3 目标架构
 
@@ -146,6 +146,8 @@ flowchart TD
 | AutoPlan | `AutoPlanEngine` 与 `BuddyAvailability` 读取 `itemType`、`movePolicy` 和活动状态 | 共用约束，返回前后差异、理由和排不下的项，计算过程不写库 |
 | Proactive Policy | [本机协调器](../rhythm-ios/Rhythm/Services/ProactiveCoordinator.swift) 与首页策略 | 统一决定静默、稍后再评估、首页展示或有条件通知 |
 | Feedback Loop | 本机 `FeedbackService` 记录提案、采纳版本及任务结果。问候响应保存在主动交互记录 | 同系列有效用时影响下次建议。长期偏好仅由用户明确确认 |
+
+SwiftData 是本机事项的来源。可选云端表沿用 `tasks` 名称，用 `item_type` 与 `move_policy` 表示类型和权限。解析服务无需连接这张表。
 
 保留 SwiftUI、SwiftData、EventKit 与 FastAPI。建议由 `BuddyStore` 将入口事件交给本机协调器，协调器负责读取数据、调用纯函数、提交和撤销。LLM 处理自然语言和候选解释。时间冲突、授权、频率和实际写入由本机代码控制。首版可以用结构化字段和规则完成闭环，无需向量数据库、多 Agent 或模型微调。
 
@@ -450,6 +452,7 @@ flowchart TD
 ### 9.2 数据迁移与隐私
 
 - **事项兼容。** 新增字段均可空。旧记录按 `buddyCalendarEntry` 区分活动和任务，手动、全天和旧活动仍固定，已确认或待安排的灵活任务仍需确认，原有自动任务保留权限。显式字段优先，未知权限按固定处理。删除撤销保留类型、权限、活动结果和确认时间。见[模型测试](../rhythm-ios/RhythmTests/ItemDomainTests.swift)。
+- **可选云端迁移。** 已有 Supabase 项目可执行[扩展脚本](../rhythm-backend/migrations/001_item_type_and_move_policy.sql)。两列均可空，旧行在下一次有变更并上传时补齐，不按标题猜测。设备先探测列，明确缺列才按旧格式上传任务，活动保留待同步并在账号页提示。网络、鉴权失败不触发降级。见[同步测试](../rhythm-ios/RhythmTests/ItemSyncTests.swift)。
 - **旧任务保守迁移。** 保留原有时段和锁定状态，缺失的允许范围标为未知。保留 `buddyInbox` 语义，不从历史标题猜测用户授权。旧版「有点累」的通用间隔仍只用于该操作，用户另行确认后才建立面试偏好。
 - **私密数据默认留在设备。** 新增的记忆、触达记录和决策明细使用独立的本机存储。现有 `EventLog.metadata` 可能同步，不把随记原文、情绪、偏好内容或完整上下文塞入其中。决策只保留复核所需的结构化摘要。
 - **清除要覆盖派生数据。** 清空记忆时同时清除相关偏好、派生统计、失效引用和缓存，取消关联待发问候，保留任务与账号。设置重置时间边界，防止旧事件在下次启动时重新生成已删除的统计。

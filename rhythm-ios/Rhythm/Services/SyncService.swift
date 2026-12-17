@@ -14,6 +14,7 @@ final class SyncService {
     private(set) var lastSyncTime: Date?
     private(set) var pendingTaskCount = 0
     private(set) var pendingEventCount = 0
+    private(set) var legacyItemSchema = false
     private(set) var isOnline = true
     private(set) var lastError: SyncError?
     private(set) var isCloudSyncEnabled: Bool
@@ -23,7 +24,7 @@ final class SyncService {
     private let client = SupabaseConfig.client
     private let pathMonitor: NWPathMonitor
     private let monitorQueue = DispatchQueue(label: "com.rhythm.syncmonitor")
-    private nonisolated(unsafe) var syncTimer: Timer?
+    @ObservationIgnored private nonisolated(unsafe) var syncTimer: Timer?
     private let authService: AuthService
     
     // MARK: - Types
@@ -148,42 +149,77 @@ final class SyncService {
         isSyncing = false
     }
     
-    // MARK: - Task Sync
+    // MARK: - Schedule item sync (separate from event_logs)
+    // Only a missing-column response allows a legacy payload. Auth/network
+    // failures must not downgrade the schema or cause duplicate inserts.
+    private func supportsItemMetadata() async throws -> Bool {
+        do {
+            _ = try await client.from("tasks").select("item_type,move_policy").limit(0).execute()
+            return true
+        } catch let error as PostgrestError where Self.missingItemColumns(code: error.code, message: error.message) {
+            return false
+        }
+    }
+
+    static func missingItemColumns(code: String?, message: String) -> Bool {
+        (code == "42703" || code == "PGRST204") && (message.contains("item_type") || message.contains("move_policy"))
+    }
+
+    struct ItemMetadata: Encodable {
+        let item_type: ItemType?
+        let move_policy: MovePolicy?
+
+        init?(_ item: RhythmTask, supported: Bool) {
+            guard supported || item.itemType == .task else { return nil }
+            item_type = supported ? item.itemType : nil
+            move_policy = supported ? item.movePolicy : nil
+        }
+    }
+
     private func syncTasks(context: ModelContext) async throws {
         guard let userId = authService.userId else {
             throw SyncError.notAuthenticated
         }
         
         // get tasks to sync
-        let predicate = #Predicate<RhythmTask> { $0.dirtyFlag == true }
-        var descriptor = FetchDescriptor<RhythmTask>(predicate: predicate)
+        var descriptor = FetchDescriptor<RhythmTask>(predicate: #Predicate { $0.dirtyFlag == true })
         descriptor.fetchLimit = 50
-        
+        guard try context.fetchCount(descriptor) > 0 else { return }
+        let supported = try await supportsItemMetadata()
+        legacyItemSchema = !supported
+        if !supported {
+            // Do not let a backlog of local events starve valid legacy tasks.
+            descriptor.predicate = #Predicate { $0.dirtyFlag == true && !$0.buddyCalendarEntry }
+        }
         let dirtyTasks = try context.fetch(descriptor)
-        
+        var failed = false
         for task in dirtyTasks {
+            guard let metadata = ItemMetadata(task, supported: supported) else { continue }
             do {
                 if task.serverId == nil {
                     // create new task
-                    try await createTask(task, userId: userId)
+                    try await createTask(task, userId: userId, metadata: metadata)
                 } else {
                     // update task
-                    try await updateTask(task, userId: userId)
+                    try await updateTask(task, metadata: metadata)
                 }
                 
                 task.dirtyFlag = false
                 task.lastSyncedAt = Date()
             } catch {
-                print("Failed to sync task \(task.id): \(error)")
+                failed = true
                 // continue syncing other tasks
             }
         }
         
         try context.save()
+        if failed { throw SyncError.databaseError("部分事项未上传，将在下次同步时重试。") }
     }
     
-    private func createTask(_ task: RhythmTask, userId: UUID) async throws {
+    private func createTask(_ task: RhythmTask, userId: UUID, metadata: ItemMetadata) async throws {
         struct TaskRow: Codable {
+            let item_type: ItemType?
+            let move_policy: MovePolicy?
             let user_id: UUID
             let local_id: UUID
             let title: String
@@ -199,6 +235,7 @@ final class SyncService {
         }
         
         let row = TaskRow(
+            item_type: metadata.item_type, move_policy: metadata.move_policy,
             user_id: userId,
             local_id: task.id,
             title: task.title,
@@ -213,7 +250,7 @@ final class SyncService {
             total_active_seconds: task.totalActiveSeconds
         )
         
-        let response: [TaskResponse] = try await client.database
+        let response: [TaskResponse] = try await client
             .from("tasks")
             .insert(row)
             .select()
@@ -225,10 +262,12 @@ final class SyncService {
         }
     }
     
-    private func updateTask(_ task: RhythmTask, userId: UUID) async throws {
+    private func updateTask(_ task: RhythmTask, metadata: ItemMetadata) async throws {
         guard let serverId = task.serverId else { return }
         
         struct TaskUpdate: Codable {
+            let item_type: ItemType?
+            let move_policy: MovePolicy?
             let title: String
             let window_start: Date?
             let window_end: Date?
@@ -241,6 +280,7 @@ final class SyncService {
         }
         
         let update = TaskUpdate(
+            item_type: metadata.item_type, move_policy: metadata.move_policy,
             title: task.title,
             window_start: task.windowStart,
             window_end: task.windowEnd,
@@ -252,7 +292,7 @@ final class SyncService {
             updated_at: Date()
         )
         
-        try await client.database
+        try await client
             .from("tasks")
             .update(update)
             .eq("id", value: serverId)
@@ -295,7 +335,7 @@ final class SyncService {
             )
         }
         
-        try await client.database
+        try await client
             .from("event_logs")
             .insert(eventRows)
             .execute()

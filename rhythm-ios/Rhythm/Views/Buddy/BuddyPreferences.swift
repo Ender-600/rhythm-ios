@@ -133,16 +133,20 @@ struct BuddyAccount: View {
     private var sync: SyncService { store.syncService }
     var body: some View {
         BuddySheet(title: "账号与同步") {
-            BuddyHint("随记留在这台设备上。\n你可以单独开启任务和操作日志的云同步。")
+            BuddyHint("随记留在这台设备上。\n你可以单独开启本机任务、活动和操作日志的云同步。")
             if auth.isAuthenticated {
                 Label(auth.userEmail ?? "已登录", systemImage: "person.crop.circle").padding(.vertical, 8)
-                BuddyToggle(icon: "icloud", title: "云同步", caption: "将本机任务与操作日志上传到当前账号", isOn: Binding(
+                BuddyToggle(icon: "icloud", title: "云同步", caption: "上传任务、活动与日志。出席确认和估时记录保留在本机。", isOn: Binding(
                     get: { sync.isCloudSyncEnabled }, set: sync.setCloudSyncEnabled))
                 if sync.isCloudSyncEnabled {
                     BuddyRow(icon: "arrow.triangle.2.circlepath", title: sync.isSyncing ? "同步中…" : "立即同步",
-                             detail: "待同步 \(sync.pendingTaskCount) 项任务，\(sync.pendingEventCount) 条记录") {
+                             detail: "待同步 \(sync.pendingTaskCount) 项日程，\(sync.pendingEventCount) 条记录") {
                         Task { await sync.syncAll() }
                     }.disabled(sync.isSyncing)
+                    if sync.legacyItemSchema {
+                        Text("云端尚未支持活动与改期权限。任务按旧格式同步，活动保留在本机。")
+                            .font(.footnote).foregroundStyle(BuddyStyle.muted)
+                    }
                     if let lastSync = sync.lastSyncTime { Text("最近同步 " + BuddyStyle.stamp(lastSync)).font(.footnote) }
                     if let error = sync.lastError { Text(error.localizedDescription).foregroundStyle(.red) }
                 }

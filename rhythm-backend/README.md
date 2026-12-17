@@ -107,6 +107,18 @@ It does not consult calendars. Review all draft results before applying them.
 Malformed requests return HTTP 422. A configured provider failure or invalid provider draft returns
 HTTP 502 so the client can switch to local recognition. Provider response bodies are excluded from errors.
 
+## Optional Supabase migration
+
+The iOS app uploads directly to Supabase when the user enables sync. FastAPI parsing works independently.
+For an existing `public.tasks` table, apply [the item migration](migrations/001_item_type_and_move_policy.sql)
+to enable uploads with nullable `item_type` and `move_policy`. The migration keeps existing rows and access
+policies. Old rows acquire metadata the next time the app uploads changes to them.
+
+The client checks column availability before uploading changed items. On a missing-column response it
+continues uploading tasks in the old format and keeps events pending locally. Other failures are reported
+for retry. Event attendance, cancellation, reflection notes and preference records stay on the device.
+The existing `event_logs` table contains action logs.
+
 ## Offline tests
 
 From `rhythm-backend`, run `uv run --offline python -m unittest discover -s tests -v` after setup.
