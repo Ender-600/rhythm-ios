@@ -74,6 +74,20 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(row["time_kind"], "exact")
         self.assertFalse(row["is_flexible"])
 
+    def test_pauses_and_movement_qualifiers_stay_with_the_item(self):
+        row, = self.parse("明天下午三点，写周报")["create_tasks"]
+        self.assertEqual((row["title"], row["schedule_start"]), ("写周报", "2027-01-01T15:00:00+08:00"))
+        event, task = self.parse("明天下午三点面试，不能改期，五点写周报，可以调整")["create_tasks"]
+        self.assertEqual((event["title"], event["move_policy"]), ("面试", "fixed"))
+        self.assertEqual((task["title"], task["move_policy"]), ("写周报", "proposeOnly"))
+        for prefix, qualifier in (("写周报", "不允许改期"), ("写周报", "不能自动调整"),
+                                  ("write report", "cannot be rescheduled"), ("write report", "not negotiable")):
+            with self.subTest(qualifier=qualifier):
+                result = self.parse(f"{prefix}, {qualifier}")
+                row, = result["create_tasks"]
+                self.assertEqual((row["title"], row["move_policy"]), (prefix, "fixed"))
+                self.assertEqual(result["update_tasks"], [])
+
     def test_interview_preparation_and_follow_up_are_work(self):
         for text in (
             "明天准备面试，然后明天下午三点参加面试，写面试笔记",

@@ -32,12 +32,14 @@ _LABEL = re.compile(
     r"(?P<zh>任务|待办|事件|活动)[：:\s]*|"
     r"(?:please )?(?:add |create )?(?:a |an )?(?P<en>task|event)\b[：:\s]*(?:to )?)", re.I,
 )
+_CHANGE = r"\s*(?:自动)?\s*(?:调整(?:时间)?|移动|改期|协商|商量|推迟|延后)"
 _FIXED = re.compile(
-    r"固定时间|时间固定|不(?:要|能|可以?)(?:自动)?(?:调整|移动|改期)|"
-    r"\b(?:fixed time|do not move|not flexible|not negotiable)\b", re.I,
+    rf"固定时间|时间固定|时间不灵活|(?:时间)?(?:不(?:要|能|可以?|允许|得)|禁止){_CHANGE}|"
+    r"\b(?:fixed time|(?:do not|don['’]t)\s+(?:move|reschedule)|(?:not\s+|non[- ]?)(?:flexible|negotiable)|"
+    r"can(?:not|['’]t)\s+be\s+(?:moved|rescheduled))\b", re.I,
 )
 _NEGOTIABLE = re.compile(
-    r"(?:时间)?可(?:以)?(?:协商|调整时间|调整|改期|移动)|时间灵活|"
+    rf"(?:时间)?(?:可以?|允许){_CHANGE}|时间灵活|"
     r"\b(?:flexible|negotiable|can be moved|can be rescheduled)\b", re.I,
 )
 POLICY_PATTERN = rf"(?:{_FIXED.pattern}|{_NEGOTIABLE.pattern})"

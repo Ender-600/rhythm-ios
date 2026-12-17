@@ -124,7 +124,7 @@ def fallback_parse(request: ParseRequest, now: datetime | None = None) -> ParseR
     update_tasks: list[UpdateTask] = []
     previous = None
 
-    for segment in _split_segments(request.utterance):
+    for segment in _split_segments(request.utterance, now):
         policy, content = split_policy(segment)
         update = _fallback_update(content, now, previous)
         if update:
@@ -198,16 +198,27 @@ def _parse_json_object(content: str) -> dict[str, Any]:
     return parsed
 
 
-def _split_segments(text: str) -> list[str]:
+def _split_segments(text: str, now: datetime) -> list[str]:
     pattern = (
         rf"\s+(?:and|then|also)\s+|[,，](?!\s*(?:必须|最晚|务必|截止|不得晚于|尽量|must by|{POLICY_PATTERN}))"
         r"\s*(?:then|and)?\s*|[。;；\n]|然后|还要|顺便|另外|同时|接着|并且"
     )
-    return [
-        part.strip()
-        for part in re.split(pattern, text, flags=re.IGNORECASE)
-        if part.strip()
-    ]
+    segments = []
+    start = 0
+    for separator in re.finditer(pattern, text, flags=re.IGNORECASE):
+        part = text[start:separator.start()].strip()
+        # A pause after a time alone (“明天下午三点，写周报”) belongs
+        # to the following item. A complete appointment starts a new clause.
+        if part and separator[0].startswith((",", "，")):
+            timing = parse_timing(part, now)
+            if timing.description and not timing.title.strip():
+                continue
+        if part:
+            segments.append(part)
+        start = separator.end()
+    if tail := text[start:].strip():
+        segments.append(tail)
+    return segments
 
 
 def _fallback_update(segment: str, now: datetime, previous: datetime | None) -> UpdateTask | None:
