@@ -41,12 +41,12 @@ The app works offline-first. Voice intent parsing calls the Python backend at `R
 static var apiBaseURL: URL { ... }
 ```
 
-Start the backend from the repo root:
+For the simulator, start the backend from the repo root.
 
 ```bash
 cd rhythm-backend
 uv sync
-uv run --env-file .env uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+uv run --env-file .env uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 ### 3. Build and Run
@@ -194,6 +194,29 @@ xcodebuild test -scheme Rhythm -destination 'platform=iOS Simulator,name=iPhone 
 # Or in Xcode
 ⌘U
 ```
+
+### Compare live GPT and device parsing
+
+Start the backend with the project `.env` as described above. Check
+`curl http://localhost:8000/health` for the configured model. The health check
+only checks configuration. The following optional test sends two synthetic
+interview requests to the configured provider and may incur API charges.
+Run it from `rhythm-ios` on a test simulator in the Asia/Shanghai time zone.
+
+```bash
+TEST_RUNNER_RHYTHM_LIVE_GPT=1 xcodebuild test -scheme Rhythm \
+  -destination 'platform=iOS Simulator,name=iPhone 16e' \
+  -parallel-testing-enabled NO -only-testing:RhythmTests/LiveInterviewTests
+```
+
+Check for four `[Interview]` lines in the console. Each input goes through
+`LLMService.parseIntents` and `BuddyCaptureDraft.prepare` twice. The first pass
+requires a response tagged `llm`. The second uses a refused loopback connection
+on port 1 and requires `ios_fallback` and a network error. Both passes check for
+one new fixed interview, an explicit 60 minutes, and the intended local start.
+“明晚12点” means midnight after tomorrow evening. A time or action mismatch
+fails the check even when the API call succeeded. The test uses text, sends no
+existing items, and never confirms a draft. Without the opt-in flag it is skipped.
 
 ### Test Coverage
 

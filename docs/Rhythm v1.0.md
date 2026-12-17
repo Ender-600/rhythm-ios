@@ -499,7 +499,16 @@ flowchart TD
 
 使用[日历单元测试](../rhythm-ios/RhythmTests/BuddyCalendarTests.swift)和[日历界面测试](../rhythm-ios/RhythmUITests/BuddyCalendarUITests.swift)检查活动状态与入口。继续使用 [录入测试](../rhythm-ios/RhythmTests/BuddyCaptureTests.swift)、[排程测试](../rhythm-ios/RhythmTests/AutoPlanEngineTests.swift)、[任务测试](../rhythm-ios/RhythmTests/BuddyTaskTests.swift) 和 [搭子流程测试](../rhythm-ios/RhythmTests/BuddyFlowTests.swift)。回归验证时固定决策时钟和时区，覆盖 16:00、16:25、16:40 边界、跨午夜免打扰、跳过、无日历权限、预览后新增冲突、重复事件和撤销后再编辑。
 
-本轮分批验证通过 133 项 iOS 单元测试、20 项搭子界面测试和 24 项 FastAPI 测试。另以本机 HTTP 请求核对健康检查和解析，并用 Swift 解码 14 组 FastAPI 规则响应，核对分类、时间、权限与操作目标。模型提供方通过测试替身验证，未调用线上模型，也未执行线上数据库迁移。真机验证范围见[搭子测试记录](buddy-ios.md)。
+此前分批验证通过 133 项 iOS 单元测试、20 项搭子界面测试和 24 项 FastAPI 测试。另以本机 HTTP 请求核对健康检查和解析，并用 Swift 解码 14 组 FastAPI 规则响应，核对分类、时间、权限与操作目标。常规测试使用模型替身，未执行线上数据库迁移。真机验证范围见[搭子测试记录](buddy-ios.md)。
+
+**可选的模拟器联测。** 按 [iOS 测试说明](../rhythm-ios/README.md#compare-live-gpt-and-device-parsing) 显式开启 [LiveInterviewTests](../rhythm-ios/RhythmTests/LiveInterviewTests.swift)。每次运行通过本机后端向配置的模型发送两句固定文本，可能产生费用。同句再通过拒绝连接的本机端口触发 iOS 回退。分别检查来源、创建或改期、类型、移动权限、日期和持续时间。测试使用空上下文，到草稿即止，不录音、不保存日程。健康检查的 `llm_configured` 只表示有密钥。核对模拟器收到的 `source` 和草稿字段才能分别验证调用与解析结果。
+
+2026-12-17 在上海时区用 `gpt-4o-mini` 实测两轮，四次在线请求均返回 `llm`，四次断连均采用 `ios_fallback`。当时尚未通过以下语义验收。模型的实际输出可能随运行变化。关闭联测开关后，同一版本通过 135 项 iOS 单元测试，跳过 1 项在线联测，24 项后端测试通过。
+
+| 输入 | 期望创建的固定面试 | 模型首轮 / 复测 | iOS 断连回退 |
+| --- | --- | --- | --- |
+| 明天早上10:00到11:00有一场面试 | 12 月 18 日 10:00–11:00 | 正确创建 / 错判为改期，时间相同 | 12 月 18 日 10:00–10:30 |
+| 明晚12点到凌晨1点有一场面试 | 12 月 19 日 00:00–01:00 | 错判为改到 12 月 18 日 00:00–01:00 / 未生成解析草稿 | 12 月 18 日 12:00–12:30 |
 
 ### 9.4 在 App 里核对
 
