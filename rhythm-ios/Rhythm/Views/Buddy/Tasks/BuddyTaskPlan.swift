@@ -30,6 +30,8 @@ struct BuddyTaskPlan: View {
         let start: Date?
         let end: Date?
         let estimate: Int?
+        let policy: MovePolicy
+        let rawPolicy: String?
         let source: ScheduleSource
         let confirmed: Bool
         let inInbox: Bool
@@ -48,6 +50,8 @@ struct BuddyTaskPlan: View {
             start = item.windowStart
             end = item.windowEnd
             estimate = item.estimatedMinutes
+            policy = item.movePolicy
+            rawPolicy = item.movePolicyRaw
             source = item.scheduleSource
             confirmed = item.buddyConfirmed
             inInbox = item.buddyInbox
@@ -72,6 +76,7 @@ struct BuddyTaskPlan: View {
         func restore(_ item: RhythmTask) {
             item.windowStart = start
             item.windowEnd = end
+            item.movePolicyRaw = rawPolicy
             item.scheduleSource = source
             item.buddyConfirmed = confirmed
             item.buddyInbox = inInbox
@@ -267,8 +272,8 @@ struct BuddyTaskPlan: View {
         name = item.title
         notes = item.notes ?? ""
         priority = item.priority
-        pinned = item.scheduleSource == .manual
-        allowAutomatic = item.scheduleSource == .auto && !item.buddyConfirmed && !item.buddyInbox
+        pinned = item.movePolicy == .fixed
+        allowAutomatic = item.movePolicy == .automatic && !item.buddyInbox
         minutes = String(item.buddyDurationMinutes)
         baseline = max(item.windowStart ?? .distantPast, BuddyAvailability.roundedUp(.now))
         scheduled = item.windowStart != nil
@@ -412,7 +417,8 @@ struct BuddyTaskPlan: View {
         let isEdit = source == .edit
         let hasSlot = !isEdit || scheduled
         let changed = hasSlot && (start != original.start || targetMinutes != item.buddyDurationMinutes)
-        guard item.windowStart == original.start, item.windowEnd == original.end,
+        guard item.itemType == .task, item.movePolicy == original.policy,
+              item.windowStart == original.start, item.windowEnd == original.end,
               item.scheduleSource == original.source, item.status == original.status,
               item.allowedWindows == original.allowedWindows, item.deadline == original.deadline,
               item.deadlineIsHard == original.deadlineIsHard, item.isInterview == original.isInterview,
@@ -423,7 +429,7 @@ struct BuddyTaskPlan: View {
             store.toast("安排已经变化，请重新确认。")
             return
         }
-        if !isEdit && (item.scheduleSource == .manual || item.status == .done) {
+        if !isEdit && (item.movePolicy == .fixed || item.status == .done) {
             unavailableReason("任务状态已经变化，请回到详情重新查看。")
             return
         }
@@ -480,12 +486,11 @@ struct BuddyTaskPlan: View {
         } else if !hasSlot {
             item.estimatedMinutes = targetMinutes
         }
-        let couldMove = original.source == .auto && !original.confirmed && !original.inInbox
-        let canMove = isEdit && allowAutomatic && !pinned && item.status == .notStarted
-        if hasSlot && (changed || !isEdit || pinned != (original.source == .manual) || (canMove != couldMove && item.status == .notStarted)) {
-            item.scheduleSource = pinned ? .manual : .auto
-            item.buddyConfirmed = !canMove
+        let chosen: MovePolicy = pinned ? .fixed : (allowAutomatic ? .automatic : .proposeOnly)
+        if hasSlot && (changed || !isEdit || chosen != original.policy) {
             item.buddyInbox = false
+            // A confirmed one-off move is protected against immediate background replanning.
+            item.movePolicy = isEdit ? chosen : .proposeOnly
         }
         guard store.save([item]) else { return }
         if changed {
@@ -522,7 +527,7 @@ struct BuddyTaskPlan: View {
     private func undo() {
         guard let original else { return }
         guard item.windowStart == start, item.windowEnd == end,
-              item.status == original.status, item.scheduleSource != .manual,
+              item.itemType == .task, item.status == original.status, item.movePolicy == .proposeOnly,
               store.feedback.decisions.contains(where: { $0.taskID == item.id && $0.id == decisionID && $0.active }) else {
             store.toast("安排已经变动，无法撤销。")
             return
@@ -730,7 +735,7 @@ private extension BuddyTaskPlan {
                             Text(stamp.summary(other)).font(.subheadline).foregroundStyle(BuddyStyle.muted)
                         }
                         Spacer()
-                        if other.scheduleSource == .manual { Image(systemName: "lock").foregroundStyle(BuddyStyle.purple) }
+                        if other.movePolicy == .fixed { Image(systemName: "lock").foregroundStyle(BuddyStyle.purple) }
                     }.padding(.vertical, 13)
                     if other.id != others.last?.id { Divider() }
                 }
@@ -775,7 +780,7 @@ private extension BuddyTaskPlan {
         }.frame(maxWidth: .infinity, alignment: .leading).padding(22).buddyPaper()
         if let fixed = nextFixed, let time = fixed.windowStart {
             Button {
-                if fixed.buddyCalendarEntry { store.showCalendar(time) }
+                if fixed.itemType == .event { store.showEvent(fixed) }
                 else { store.push(.detail(fixed.id)) }
             } label: {
                 HStack(spacing: 7) {
@@ -814,7 +819,7 @@ private extension BuddyTaskPlan {
     var nextFixed: RhythmTask? {
         tasks.filter { task in
             guard let begins = task.windowStart else { return false }
-            return task.id != item.id && task.scheduleSource == .manual && task.status != .done &&
+            return task.id != item.id && (task.movePolicy == .fixed || task.itemType == .event) && task.isActiveItem &&
                 cal.isDate(begins, inSameDayAs: start) && begins >= start
         }.min { ($0.windowStart ?? .distantFuture) < ($1.windowStart ?? .distantFuture) }
     }

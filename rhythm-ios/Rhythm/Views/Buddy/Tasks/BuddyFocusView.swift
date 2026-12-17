@@ -118,7 +118,7 @@ struct BuddyFocusView: View {
                 BuddyPrimary("确认用时", icon: "checkmark", action: review)
             }
             if let item {
-                if item.scheduleSource != .manual {
+                if item.movePolicy != .fixed {
                     BuddySecondary("换个时间") { store.push(.snooze(item.id)) }
                 } else {
                     BuddySecondary("返回任务") { store.back() }
@@ -320,9 +320,8 @@ struct BuddyFocusView: View {
             let end = item.completedAt ?? .now
             item.windowStart = end.addingTimeInterval(-Double(actual) * 60)
             item.windowEnd = end
-            item.scheduleSource = .auto
             item.buddyInbox = false
-            item.buddyConfirmed = true
+            item.movePolicy = .proposeOnly
         }
         let text = reflection.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty { store.context.insert(BuddyNote(text, task: item)) }

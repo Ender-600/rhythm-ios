@@ -34,7 +34,7 @@ struct BuddyAvailability {
         let day = calendar.startOfDay(for: from)
         let until = calendar.date(byAdding: .day, value: 8, to: day) ?? day
         var blocks = extra
-        for task in tasks where task.id != id && task.status != .done {
+        for task in tasks where task.id != id && task.isActiveItem {
             if let active = task.activeFocusBlock(now: now), active.start < until, active.end > day {
                 blocks.append(BuddyBusyTime(title: task.title, start: active.start, end: active.end))
             }

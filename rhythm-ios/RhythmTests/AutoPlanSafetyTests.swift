@@ -33,6 +33,26 @@ struct AutoPlanSafetyTests {
         return (container, service)
     }
 
+    @Test func onlyAuthorizedTasksCanMoveAndEventChangesInvalidatePreviews() async throws {
+        let event = RhythmTask(title: "面试", windowStart: at(9), windowEnd: at(10), itemType: .event, movePolicy: .proposeOnly)
+        let fixed = RhythmTask(title: "写报告", windowStart: at(10), windowEnd: at(11), itemType: .task, movePolicy: .fixed)
+        let waiting = RhythmTask(title: "看书", itemType: .task, movePolicy: .proposeOnly)
+        let auto = RhythmTask(title: "整理资料", itemType: .task, movePolicy: .automatic)
+        let (container, service) = try planner([auto, waiting, fixed, event])
+        let first = try #require(service.preview(now: at(9)))
+        #expect(first.assignments.map(\.taskId) == [auto.id])
+        #expect(try #require(first.assignments.first?.windowStart) >= at(11))
+        #expect(event.recordEventOutcome(.cancelled, now: at(9)))
+        let applied = await service.apply(first, now: at(9))
+        #expect(!applied)
+        let revised = try #require(service.preview(now: at(9)))
+        #expect(revised.assignments.first?.windowStart == at(9))
+        auto.movePolicy = .proposeOnly
+        let revoked = await service.apply(revised, now: at(9))
+        #expect(!revoked && auto.windowStart == nil && fixed.windowStart == at(10))
+        #expect(try container.mainContext.fetchCount(FetchDescriptor<TaskScheduleChange>()) == 0)
+    }
+
     @Test func earlyFocusBlocksRealWorkAndTheOriginalBooking() throws {
         let focus = RhythmTask(title: "提前开始", windowStart: at(15), windowEnd: at(16))
         focus.start()

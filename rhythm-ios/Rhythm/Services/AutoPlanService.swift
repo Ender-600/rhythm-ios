@@ -14,7 +14,7 @@ extension RhythmTask {
     /// A focus session may have started earlier or later than the saved window.
     /// Keep the booked slot as well as the remaining active work unavailable.
     func activeFocusBlock(now: Date) -> DateInterval? {
-        guard status == .inProgress, pausedAt == nil, let openedAt, openedAt <= now else { return nil }
+        guard itemType == .task, status == .inProgress, pausedAt == nil, let openedAt, openedAt <= now else { return nil }
         let remaining = Double(buddyDurationMinutes) * 60 - totalActiveSeconds
         let projected = openedAt.addingTimeInterval(max(0, remaining))
         let end = max(projected, AutoPlanEngine.roundUpToFiveMinutes(now).addingTimeInterval(300))
@@ -167,9 +167,9 @@ final class AutoPlanService {
         var obstacles: [AutoPlanObstacle] = []
         var candidates: [AutoPlanCandidate] = []
         var byID: [UUID: RhythmTask] = [:]
-        for task in tasks where task.status != .done {
+        for task in tasks where task.isActiveItem {
             let estimate = task.estimatedMinutes ?? config.defaultEstimatedMinutes
-            if task.status == .inProgress {
+            if task.itemType == .task && task.status == .inProgress {
                 if let active = task.activeFocusBlock(now: now) {
                     obstacles.append(AutoPlanObstacle(start: active.start, end: active.end))
                 }
@@ -180,7 +180,7 @@ final class AutoPlanService {
                 continue
             }
             if task.buddyInbox { continue }
-            let fixed = task.scheduleSource == .manual || task.buddyConfirmed || task.buddyCalendarEntry || task.buddyAllDay
+            let fixed = !task.canAutoPlan
             let windows = task.allowedWindows
             let deferred = !windows.isEmpty && windows.allSatisfy { $0.start >= horizonEnd }
             if let start = task.windowStart {
@@ -301,7 +301,7 @@ final class AutoPlanService {
     func retryCalendarUpdates() {
         guard let context = modelContext, !pendingCalendarUpdates.isEmpty,
               let tasks = try? context.fetch(FetchDescriptor<RhythmTask>()) else { return }
-        for task in tasks where pendingCalendarUpdates.contains(task.id) && task.status != .done {
+        for task in tasks where pendingCalendarUpdates.contains(task.id) && task.isActiveItem && task.itemType == .task {
             updateCalendar(task, in: context)
         }
     }
