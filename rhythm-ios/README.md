@@ -4,7 +4,7 @@
 
 ## Overview
 
-Rhythm is a voice-first task management app designed around the principle of gentle productivity. Instead of commanding users to complete tasks, Rhythm provides a "preview → invite" rhythm that respects user autonomy and reduces pressure.
+Use voice or text to plan tasks and events. Rhythm suggests an item type and movement policy for each clause. The review screen lets you correct both before saving. See the [v1.0 system design](../docs/Rhythm%20v1.0.md) and [Buddy guide](../docs/buddy-ios.md) for the current iOS flow.
 
 ### Core Principles
 
@@ -16,9 +16,8 @@ Rhythm is a voice-first task management app designed around the principle of gen
 
 ## Requirements
 
-- iOS 17.0+
-- Xcode 15.0+
-- Swift 5.9+
+- iOS 26.2 or newer
+- Xcode with the iOS 26.2 SDK or newer
 
 ## Getting Started
 
@@ -80,14 +79,20 @@ Rhythm/
 ├── Models/                     # SwiftData entities
 │   ├── RhythmTask.swift
 │   ├── Utterance.swift
-│   ├── PlanSignal.swift
+│   ├── VoiceIntent.swift
+│   ├── BuddyNote.swift
 │   ├── Tag.swift
 │   ├── TaskScheduleChange.swift
 │   ├── EventLog.swift
-│   └── Enums/
+│   └── Enums/                  # ItemType, MovePolicy, EventOutcome and task enums
 ├── Services/                   # Business logic
 │   ├── SpeechService.swift
-│   ├── PlanningService.swift
+│   ├── LLMService.swift
+│   ├── ContextBuilder.swift
+│   ├── AutoPlanService.swift
+│   ├── ProactivePolicy.swift
+│   ├── PlanningMemory.swift
+│   ├── FeedbackService.swift
 │   ├── NotificationScheduler.swift
 │   ├── EventLogService.swift
 │   └── SyncService.swift
@@ -102,12 +107,21 @@ Rhythm/
 ### Data Flow
 
 ```
-User Voice → SpeechService → PlanningService (API) → ViewModel → SwiftData
-                                    ↓
-                            Planning Signals
-                            Time Windows
-                            Suggested Tags
+SpeechService or keyboard → BuddyCaptureView
+    → LLMService → FastAPI or local parser
+    → BuddyCaptureDraft → review type, permission and time
+    → BuddyStore → SwiftData → calendar, reminders and AutoPlan
 ```
+
+`RhythmTask` stores both item types so existing schedules retain their IDs. `ItemType` selects available actions. `MovePolicy` controls rescheduling.
+
+| Item | Actions | Movement |
+| --- | --- | --- |
+| Task | Start, pause, complete, skip | Fixed, confirmation required, or automatic with user approval |
+| Event | Confirm attendance and end, cancel, restore | Fixed or confirmation required |
+| Apple Calendar entry | View and check availability | Read-only |
+
+A local event needs a valid time slot. Confirmed attendance may trigger a reflection. Only tasks contribute to estimates of future work.
 
 ### Tech Stack
 
@@ -136,17 +150,17 @@ User Voice → SpeechService → PlanningService (API) → ViewModel → SwiftDa
 - [x] Offline-first with sync hooks
 - [x] Event logging for future learning
 
-### Planned
+### Buddy v1.0
 
-- [ ] Backend integration (Supabase)
+- [x] Task and event recognition with review before saving
+- [x] Optional Supabase uploads of schedule items and action logs
+- [x] On-device notes, reflection, planning preferences and opt-in task estimates
 - [ ] Push notifications (APNs)
-- [ ] Memory/retrospective features
-- [ ] Pattern learning
 - [ ] Widget support
 
-## Assumptions
+## Original MVP assumptions
 
-The following assumptions were made during implementation:
+These describe the early prototype. See the [v1.0 system design](../docs/Rhythm%20v1.0.md) for current defaults, permissions and storage.
 
 1. **Backend API**: Defaults to `http://localhost:8000`. The app works offline with local fallback parsing.
 
@@ -175,7 +189,7 @@ Run tests with:
 
 ```bash
 # Command line
-xcodebuild test -scheme Rhythm -destination 'platform=iOS Simulator,name=iPhone 15'
+xcodebuild test -scheme Rhythm -destination 'platform=iOS Simulator,name=iPhone 16e'
 
 # Or in Xcode
 ⌘U
@@ -186,6 +200,8 @@ xcodebuild test -scheme Rhythm -destination 'platform=iOS Simulator,name=iPhone 
 - Time window calculations
 - Tag normalization
 - Task lifecycle (start/pause/complete/skip/snooze)
+- Event attendance, cancellation, reminders and calendar occupancy
+- Item recognition, action targeting, movement permissions and legacy data
 - Event logging
 - Date extensions
 
@@ -224,33 +240,11 @@ Or use Siri:
 - "Add task with Rhythm"
 - "Quick add in Rhythm"
 
-## Backend API (Expected)
+## Backend and sync
 
-The app expects these endpoints:
+`POST /api/v1/parse` returns drafts in `create_tasks` and `update_tasks`. Both arrays keep their historical names for compatibility. Creating an item returns `item_type`, `move_policy`, `needs_confirmation` and `is_interview`. On updates, `item_type` narrows the target. An update cannot grant automatic movement. See the [API contract](../rhythm-backend/README.md).
 
-```
-POST /api/v1/parse
-Body: { "utterance": "string" }
-Response: {
-  "planning_signals": [...],
-  "candidate_time_windows": [...],
-  "suggested_tags": [...],
-  "plan_sketch": {...},
-  "extracted_title": "string",
-  "opening_action": "string"
-}
-
-POST /api/v1/tasks
-POST /api/v1/events/batch
-```
-
-## Future Extension Points
-
-1. **SyncService**: Ready for backend sync, just implement API calls
-2. **NotificationScheduler**: Hooks for APNs push notifications
-3. **EventLogService**: All actions logged for ML/analytics
-4. **MemoryView**: Placeholder ready for retrospective features
-5. **PlanningService**: Local fallback can be enhanced with on-device ML
+Optional uploads go directly to Supabase. Existing databases can use the [item metadata migration](../rhythm-backend/migrations/001_item_type_and_move_policy.sql). Without these columns, tasks use the legacy format and events stay pending locally. Attendance and cancellation records, notes, planning preferences and estimate history stay on the device.
 
 ## Contributing
 

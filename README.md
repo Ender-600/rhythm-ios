@@ -19,7 +19,7 @@ Rhythm/
 
 ## rhythm-ios
 
-Voice-first task management app. See [rhythm-ios/README.md](rhythm-ios/README.md) for setup, architecture, and development.
+SwiftUI app for tasks and events. “Prepare for an interview” is a task. “Interview at 3 PM” is an event. A clock time can be fixed for either type. See [rhythm-ios/README.md](rhythm-ios/README.md) for setup, architecture, and development.
 
 ```bash
 cd rhythm-ios
@@ -28,4 +28,4 @@ open Rhythm.xcodeproj
 
 ## rhythm-backend
 
-FastAPI turns text into time constraints and task drafts. The iOS app selects relevant task summaries and handles scheduling, confirmed preferences, proactive check-ins and feedback locally. Cloud sync of tasks and activity logs is optional. See [rhythm-backend/README.md](rhythm-backend/README.md) for setup.
+FastAPI returns task and event drafts with separate time constraints and movement permissions. iOS checks changes locally. Only tasks with user authorization may move automatically. Optional Supabase uploads use an [item metadata migration](rhythm-backend/migrations/001_item_type_and_move_policy.sql) for existing projects. See [rhythm-backend/README.md](rhythm-backend/README.md) for setup.

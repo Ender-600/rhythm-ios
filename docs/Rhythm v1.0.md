@@ -498,7 +498,7 @@ flowchart TD
 
 使用[日历单元测试](../rhythm-ios/RhythmTests/BuddyCalendarTests.swift)和[日历界面测试](../rhythm-ios/RhythmUITests/BuddyCalendarUITests.swift)检查活动状态与入口。继续使用 [录入测试](../rhythm-ios/RhythmTests/BuddyCaptureTests.swift)、[排程测试](../rhythm-ios/RhythmTests/AutoPlanEngineTests.swift)、[任务测试](../rhythm-ios/RhythmTests/BuddyTaskTests.swift) 和 [搭子流程测试](../rhythm-ios/RhythmTests/BuddyFlowTests.swift)。回归验证时固定决策时钟和时区，覆盖 16:00、16:25、16:40 边界、跨午夜免打扰、跳过、无日历权限、预览后新增冲突、重复事件和撤销后再编辑。
 
-本轮验证覆盖 iOS 109 项单元测试、16 项搭子界面测试与 15 项 FastAPI 测试。另以本机 HTTP 请求核对健康检查和解析，并用 Swift 解码 6 组规则解析响应。模型提供方通过测试替身验证，未调用线上模型。真机验证范围见[搭子测试记录](buddy-ios.md)。
+本轮分批验证通过 133 项 iOS 单元测试、20 项搭子界面测试和 24 项 FastAPI 测试。另以本机 HTTP 请求核对健康检查和解析，并用 Swift 解码 14 组 FastAPI 规则响应，核对分类、时间、权限与操作目标。模型提供方通过测试替身验证，未调用线上模型，也未执行线上数据库迁移。真机验证范围见[搭子测试记录](buddy-ios.md)。
 
 ### 9.4 在 App 里核对
 
