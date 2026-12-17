@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
-from app.llm_client import LLMClient, LLMSettings
+from app.llm_client import LLMClient, LLMProviderError, LLMSettings
 from app.main import create_app
 
 
@@ -269,6 +269,41 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["create_tasks"][0]["title"], "买牛奶")
         self.assertFalse(self.request("GET", "/health").json()["llm_configured"])
+
+    def test_luna_default_and_json_retry(self):
+        env = {"OPENAI_API_KEY": "stub", "LLM_MAX_TOKENS": "1500", "LLM_TEMPERATURE": "0.2"}
+        with patch.dict("os.environ", env, clear=True):
+            self.app = create_app()
+        self.assertEqual(self.request("GET", "/health").json()["model"], "gpt-6-luna")
+        stub = AsyncMock(side_effect=[
+            LLMProviderError("Unsupported response_format"),
+            {"choices": [{"message": {"content": '{"create_tasks":[{"title":"面试"}]}'}}]},
+        ])
+        with patch.object(LLMClient, "_post_chat_completion", stub):
+            result = self.parse("明天面试")
+        self.assertEqual(result["source"], "llm")
+        first, retry = (call.args[0] for call in stub.await_args_list)
+        self.assertEqual(first["model"], "gpt-6-luna")
+        self.assertEqual(first["max_completion_tokens"], 1500)
+        self.assertEqual(first["reasoning_effort"], "none")
+        self.assertNotIn("max_tokens", first)
+        self.assertNotIn("temperature", first)
+        self.assertEqual(first["response_format"], {"type": "json_object"})
+        self.assertEqual(retry, {key: value for key, value in first.items() if key != "response_format"})
+
+    def test_legacy_model_override_preserves_sampling_options(self):
+        env = {"OPENAI_API_KEY": "stub", "LLM_MODEL": "gpt-4o-mini", "LLM_TEMPERATURE": "0.4"}
+        with patch.dict("os.environ", env, clear=True):
+            self.app = create_app()
+        stub = AsyncMock(return_value={"choices": [{"message": {"content": "{}"}}]})
+        with patch.object(LLMClient, "_post_chat_completion", stub):
+            self.parse("明天面试")
+        payload = stub.await_args.args[0]
+        self.assertEqual(payload["model"], "gpt-4o-mini")
+        self.assertEqual(payload["max_tokens"], 1000)
+        self.assertEqual(payload["temperature"], 0.4)
+        self.assertNotIn("max_completion_tokens", payload)
+        self.assertNotIn("reasoning_effort", payload)
 
     def llm(self, contents, **context):
         stub = AsyncMock(return_value={"choices": [{"message": {"content": json.dumps(contents)}}]})

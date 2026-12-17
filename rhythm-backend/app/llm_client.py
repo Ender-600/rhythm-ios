@@ -14,6 +14,9 @@ from app.prompts import build_system_prompt, build_user_prompt
 from app.time_intent import parse_timing
 
 
+LUNA_MODEL = "gpt-6-luna"
+
+
 class LLMProviderError(RuntimeError):
     """Raised when the configured LLM provider cannot return a usable response."""
 
@@ -32,7 +35,7 @@ class LLMSettings:
         return cls(
             api_key=os.getenv("OPENAI_API_KEY", ""),
             base_url=os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
-            model=os.getenv("LLM_MODEL", "gpt-4o-mini"),
+            model=os.getenv("LLM_MODEL", LUNA_MODEL),
             timeout_seconds=float(os.getenv("LLM_TIMEOUT_SECONDS", "30")),
             max_tokens=int(os.getenv("LLM_MAX_TOKENS", "1000")),
             temperature=float(os.getenv("LLM_TEMPERATURE", "0.2")),
@@ -85,9 +88,15 @@ class LLMClient:
                 {"role": "system", "content": build_system_prompt(request, now)},
                 {"role": "user", "content": build_user_prompt(request)},
             ],
-            "temperature": self.settings.temperature,
-            "max_tokens": self.settings.max_tokens,
         }
+
+        if self.settings.model == LUNA_MODEL:
+            payload["max_completion_tokens"] = self.settings.max_tokens
+            payload["reasoning_effort"] = "none"
+        else:
+            # Keep the existing request shape for older OpenAI-compatible providers.
+            payload["max_tokens"] = self.settings.max_tokens
+            payload["temperature"] = self.settings.temperature
 
         if include_response_format:
             payload["response_format"] = {"type": "json_object"}

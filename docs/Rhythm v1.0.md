@@ -83,7 +83,7 @@ flowchart TD
 
 1. [RhythmApp](../rhythm-ios/Rhythm/RhythmApp.swift) 创建 SwiftData 容器与 [BuddyStore](../rhythm-ios/Rhythm/Views/Buddy/BuddyStore.swift)。[MainTabView](../rhythm-ios/Rhythm/Views/MainTabView.swift) 用同一个会话连接首页、录入、日历、专注、随记和设置。[系统快捷指令](../rhythm-ios/Rhythm/Intents/QuickAddIntent.swift)提供「语音记录」和「添加任务」两个前台入口，包含[简体中文、繁体中文和英文口令](../rhythm-ios/Rhythm/Resources/AppShortcuts.xcstrings)。对 Siri 说「用 Rhythm 记一件事」或把操作按钮绑定到「语音记录」，都可以在 App 进入前台后开始普通话听写。「添加任务」只预填文字。
 2. [BuddyCaptureView](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureView.swift) 通过 [LLMService](../rhythm-ios/Rhythm/Services/LLMService.swift) 发送输入文本、时区与参考时间。[Context Builder](../rhythm-ios/Rhythm/Services/ContextBuilder.swift) 对普通新建请求不附带任务。「明天下午五点前完成周报」即使匹配到已有标题，也只发送新目标本身。操作已有事项时，先筛选标题、动作和时间相关候选，最多发送 20 条摘要，包含标题、类型、权限、任务状态、优先级和起止时间。只有明确指向本机活动标题的改期或取消操作才会附带对应活动。不提供本机 ID、外部日历条目、地点、出席结果或随记。语音转写依赖系统权限和识别可用性。「作为任务放入待安排」跳过解析，直接把原文保存为一条 Task。
-3. [FastAPI](../rhythm-backend/app/main.py) 提供 `GET /health` 和 `POST /api/v1/parse`。[解析器](../rhythm-backend/app/llm_client.py) 调用兼容 OpenAI 的模型或走后端规则，按[响应结构](../rhythm-backend/app/models.py)返回 `create_tasks`、`update_tasks`、`confidence` 和 `source`。为兼容旧客户端，两个数组保留原名，数组元素可表示任务或活动。服务验证类型、权限、时区、参考时刻、允许窗口和时长，限制最多 20 条摘要。服务未配置模型时使用[时间规则](../rhythm-backend/app/time_intent.py)。模型响应无效时返回 502，客户端可优先采用 [BuddyLocalParser](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyLocalParser.swift)。
+3. [FastAPI](../rhythm-backend/app/main.py) 提供 `GET /health` 和 `POST /api/v1/parse`。[解析器](../rhythm-backend/app/llm_client.py) 默认调用 OpenAI `gpt-6-luna`（[模型说明](https://developers.openai.com/api/docs/models/gpt-6-luna)），可用 `LLM_MODEL` 覆盖。Luna 通过 Chat Completions 使用 JSON 格式、`reasoning_effort=none` 和 `max_completion_tokens`，旧模型保留原采样参数。未配置密钥时使用后端规则，按[响应结构](../rhythm-backend/app/models.py)返回 `create_tasks`、`update_tasks`、`confidence` 和 `source`。为兼容旧客户端，两个数组保留原名，数组元素可表示任务或活动。服务验证类型、权限、时区、参考时刻、允许窗口和时长，限制最多 20 条摘要。服务未配置模型时使用[时间规则](../rhythm-backend/app/time_intent.py)。模型响应无效时返回 502，客户端可优先采用 [BuddyLocalParser](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyLocalParser.swift)。
 4. [VoiceIntentResult](../rhythm-ios/Rhythm/Models/VoiceIntent.swift) 在内存中标记实际生成结果的解析器。模型返回 `llm`，Python 规则返回 `backend_fallback`，iOS 本机规则标记 `ios_fallback`。服务未提供来源或值未知时留空。旧版后端结果被本机规则替换时，以最终采用的本机结果为准。来源不写入日历或同步日志。见[来源测试](../rhythm-ios/RhythmTests/IntentSourceTests.swift)。
 5. [BuddyCaptureDraft](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureDraft.swift) 保存可编辑副本。指代不清时请用户选对象，提交前复查目标状态、时段、截止、时长及同批任务冲突。核对页展示期限，在修正页可以设置、取消或切换硬截止。删除逐项确认，开始和继续走专注页。模型输出没有直接写入日历的权限。[录入排程](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCapturePlanning.swift) 先按允许范围和已授权偏好生成预览，确认时重新计算。若时段或采纳依据变化，需再次核对。没有可用空档时，新任务可留待安排，改期保留原安排。
 
@@ -528,6 +528,8 @@ flowchart TD
 | --- | --- | --- | --- |
 | 明天早上10:00到11:00有一场面试 | 12 月 18 日 10:00–11:00 | 正确创建 / 错判为改期，时间相同 | 12 月 18 日 10:00–10:30 |
 | 明晚12点到凌晨1点有一场面试 | 12 月 19 日 00:00–01:00 | 错判为改到 12 月 18 日 00:00–01:00 / 未生成解析草稿 | 12 月 18 日 12:00–12:30 |
+
+切换到 `gpt-6-luna` 后，以同一参考时刻将上表两句合并为一条请求，直接调用 FastAPI 得到 `source=llm`。两场均为新建的固定活动，日期、起止和 60 分钟时长均符合预期。这是一次带明确文字的实测，不覆盖语音识别或所有模型输出。模型配置和兼容参数另有离线单测。
 
 ### 9.4 在 App 里核对
 

@@ -20,6 +20,13 @@ set `OPENAI_API_KEY`, and optionally set `OPENAI_BASE_URL` and `LLM_MODEL`.
 Keep the file private. Start the service with
 `uv run --env-file .env uvicorn app.main:app --reload --port 8000`.
 
+The default model is [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna).
+If you already have an `.env`, set `LLM_MODEL=gpt-6-luna` and restart the service.
+Rhythm requests JSON through Chat Completions with `reasoning_effort=none` for
+low latency. For Luna, `LLM_MAX_TOKENS` sets `max_completion_tokens` (default
+1000) and the request omits `temperature`. Other configured model IDs retain
+the legacy `max_tokens` and `LLM_TEMPERATURE` settings.
+
 ## API
 
 `GET /health` reports service status, whether a provider is configured, and the model name.
