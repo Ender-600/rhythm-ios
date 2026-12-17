@@ -122,15 +122,17 @@ def fallback_parse(request: ParseRequest, now: datetime | None = None) -> ParseR
     now = now or request.now()
     create_tasks: list[CreateTask] = []
     update_tasks: list[UpdateTask] = []
+    previous = None
 
     for segment in _split_segments(request.utterance):
         policy, content = split_policy(segment)
-        update = _fallback_update(content, now)
+        update = _fallback_update(content, now, previous)
         if update:
             update_tasks.append(update)
+            previous = update.new_schedule_start
             continue
 
-        parsed = parse_timing(content, now)
+        parsed = parse_timing(content, now, previous)
         explicit_type, name = split_label(parsed.title)
         hints = {"item_type": explicit_type, "move_policy": policy}
         title = _fallback_title(name) or segment
@@ -146,6 +148,7 @@ def fallback_parse(request: ParseRequest, now: datetime | None = None) -> ParseR
                 **parsed.timing.model_dump(),
             )
         )
+        previous = create_tasks[-1].schedule_start
 
     if not create_tasks and not update_tasks:
         create_tasks.append(
@@ -207,7 +210,7 @@ def _split_segments(text: str) -> list[str]:
     ]
 
 
-def _fallback_update(segment: str, now: datetime) -> UpdateTask | None:
+def _fallback_update(segment: str, now: datetime, previous: datetime | None) -> UpdateTask | None:
     # The original target's time is a filter. The new time never is.
     move = re.search(
         r"往后推|向后推|往后挪|推迟到?|延后|延迟|改到|移到|改成|稍后|等会|"
@@ -218,7 +221,7 @@ def _fallback_update(segment: str, now: datetime) -> UpdateTask | None:
         destination = segment[move.end():]
         if not original.strip() and re.search(r"\bto\b", destination, re.I):
             original, destination = re.split(r"\bto\b", destination, maxsplit=1, flags=re.I)
-        parsed = parse_timing(destination, now)
+        parsed = parse_timing(destination, now, previous)
         explicit_type, target = split_label(_fallback_title(original or parsed.title))
         snooze = parsed.timing.time_kind == "unscheduled" and not parsed.timing.deadline
         delay = None

@@ -17,6 +17,7 @@ _WEEKDAY = (
     rf"\b(?:on\s+)?(?:(?:next|this)\s+)?(?:{'|'.join(_WEEKDAYS)})\b)"
 )
 _DAY = rf"今天|今日|明天|明日|后天|\btoday\b|\btomorrow\b|{_WEEKDAY}"
+_EXPLICIT_DAY = rf"{_DAY}|今早|今晚|明早|明晚|\b(?:tonight|this (?:morning|afternoon|evening))\b"
 _PERIOD = r"今晚|明晚|今早|明早|凌晨|早上|早晨|上午|中午|下午|晚上|傍晚|\btonight\b|\b(?:this )?(?:morning|afternoon|evening)\b"
 _CLOCK = (
     rf"(?<!\d)(?:\d{{1,2}}[:：]\d{{2}}(?:\s*[ap]m\b)?|{_NUMBER}点(?:半|一刻|三刻|{_NUMBER}分?)?|\d{{1,2}}\s*[ap]m\b)"
@@ -83,7 +84,7 @@ def _day_and_period(text: str, now: datetime) -> tuple[datetime, int, int]:
     return day, 0, 24
 
 
-def _timestamp(text: str, now: datetime) -> datetime | None:
+def _timestamp(text: str, now: datetime, inherit_pm: bool = False) -> datetime | None:
     clock = re.search(_CLOCK, text, re.I)
     if not clock:
         return None
@@ -101,7 +102,7 @@ def _timestamp(text: str, now: datetime) -> datetime | None:
         hour = hour % 12 + (12 if token.endswith("pm") else 0)
     elif hour == 12 and (begin == 9 or "凌晨" in text):
         hour = 0
-    elif 0 < hour < 12 and (begin > 12 or (begin == 12 and hour <= 3)):
+    elif 0 < hour < 12 and (begin > 12 or (begin == 12 and hour <= 3) or (inherit_pm and "点" in token)):
         hour += 12
     if not 0 <= hour < 24 or not 0 <= minute < 60:
         return None
@@ -118,7 +119,7 @@ class ParsedTiming:
     description: str | None = None
 
 
-def parse_timing(text: str, now: datetime) -> ParsedTiming:
+def parse_timing(text: str, now: datetime, previous: datetime | None = None) -> ParsedTiming:
     deadline = None
     hard = False
     for due in _DEADLINE.finditer(text):
@@ -151,14 +152,21 @@ def parse_timing(text: str, now: datetime) -> ParsedTiming:
 
     text, duration = _take_duration(text)
     timing = Timing(time_kind="unscheduled", duration_minutes=duration, deadline=deadline, deadline_is_hard=hard)
+    # “明天下午三点面试，然后五点写周报” shares tomorrow and PM. A new
+    # day resets both. Explicit periods, AM/PM and 24-hour clocks win.
+    inherit_pm = False
+    if previous and not re.search(_EXPLICIT_DAY, text, re.I):
+        now = previous
+        inherit_pm = previous.hour >= 12 and not re.search(_PERIOD, text, re.I)
+
     appointment = re.search(
         rf"(?P<start>{_CLOCK})\s*(?:到|至|[-–]|to)\s*(?P<end>{_CLOCK})(?P<within>之间|之内)?",
         text, re.I,
     )
     if appointment:
         day = " ".join(re.findall(rf"{_DAY}|{_PERIOD}", text, re.I))
-        start = _timestamp(day + " " + appointment["start"], now)
-        end = _timestamp(day + " " + appointment["end"], now)
+        start = _timestamp(day + " " + appointment["start"], now, inherit_pm)
+        end = _timestamp(day + " " + appointment["end"], now, inherit_pm)
         if not start or not end or end <= start:
             return ParsedTiming(text, timing)
         length = int((end.astimezone(UTC) - start.astimezone(UTC)).total_seconds() / 60)
@@ -176,7 +184,7 @@ def parse_timing(text: str, now: datetime) -> ParsedTiming:
 
     when = re.search(_CLOCK, text, re.I)
     if when:
-        start = _timestamp(text, now)
+        start = _timestamp(text, now, inherit_pm)
         if not start:
             return ParsedTiming(text, timing)
         # Approximate times carry no invented range or pinning authority.

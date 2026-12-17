@@ -57,8 +57,11 @@ class ParseTests(unittest.TestCase):
             ("明天找时间写周报", "task", "proposeOnly"),
             ("明天下午三点开会，时间可以调整", "event", "proposeOnly"),
             ("明天下午三点写周报，可以改期", "task", "proposeOnly"),
+            ("明天下午三点写周报，不可以调整", "task", "fixed"),
+            ("写周报，不可以调整", "task", "fixed"),
             ("team meeting at 3 PM, flexible", "event", "proposeOnly"),
             ("team meeting at 3 PM, do not move", "event", "fixed"),
+            ("write the report, not flexible", "task", "fixed"),
             ("write the report at 3 PM", "task", "fixed"),
         ):
             with self.subTest(text=text):
@@ -129,6 +132,27 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(a["schedule_end"], "2027-01-01T17:00:00+08:00")
         self.assertEqual((b["title"], b["time_kind"], b["duration_minutes"]), ("做饭", "unscheduled", 45))
         self.assertIsNone(b["schedule_start"])
+
+    def test_mixed_items_share_only_implicit_clock_context(self):
+        for clock, start in (
+            ("五点", "2027-01-01T17:00"),
+            ("五点到六点", "2027-01-01T17:00"),
+            ("上午五点", "2027-01-01T05:00"),
+            ("05:00", "2027-01-01T05:00"),
+            ("18:00", "2027-01-01T18:00"),
+            ("今天五点", "2026-12-31T05:00"),
+            ("后天下午五点", "2027-01-02T17:00"),
+            ("半小时后", "2026-12-31T15:30"),
+        ):
+            with self.subTest(clock=clock):
+                event, task = self.parse(f"明天下午三点面试，然后{clock}写周报")["create_tasks"]
+                self.assertEqual((event["item_type"], task["item_type"]), ("event", "task"))
+                self.assertEqual(event["schedule_start"], "2027-01-01T15:00:00+08:00")
+                self.assertEqual(task["schedule_start"], start + ":00+08:00")
+        update, = self.parse("明天下午三点面试，然后把周报改到五点")["update_tasks"]
+        self.assertEqual(update["new_schedule_start"], "2027-01-01T17:00:00+08:00")
+        _, task = self.parse("interview tomorrow at 3pm then write the report at 5am")["create_tasks"]
+        self.assertEqual(task["schedule_start"], "2027-01-01T05:00:00+08:00")
 
     def test_exact_appointment_vs_bounded_effort(self):
         a, b = self.parse("今晚七点到九点开会，然后明晚七点到九点之间读书半小时")["create_tasks"]
