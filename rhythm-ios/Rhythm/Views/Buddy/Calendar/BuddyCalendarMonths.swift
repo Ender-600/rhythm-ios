@@ -130,7 +130,8 @@ private struct DayMarkers: View {
         } else if mode == .details {
             VStack(spacing: items.count > 4 ? 1.5 : 2) {
                 ForEach(items.prefix(4)) { event in
-                    Text(event.title)
+                    Text("\(Image(systemName: event.kindIcon)) \(event.title)")
+                        .strikethrough(event.cancelled || event.done)
                         .lineLimit(1)
                         .font(.system(size: 10.5, weight: .medium))
                         .tracking(-0.3)

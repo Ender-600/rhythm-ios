@@ -93,4 +93,47 @@ struct BuddyCalendarTests {
         let empty = BuddyCalendarIndex(tasks: [task], systemEvents: calendar, filter: 0)
         #expect(empty.events.isEmpty)
     }
+
+    @Test func fixedTasksLocalEventsAndAppleEventsKeepDistinctActions() throws {
+        let start = try date(17, 13), end = try date(17, 14)
+        let task = RhythmTask(title: "准备面试", windowStart: start, windowEnd: end, itemType: .task, movePolicy: .fixed)
+        let taskRow = try #require(BuddyCalendarItem.local(task))
+        #expect(!taskRow.isEntry && !taskRow.canEditEvent && !taskRow.canConfirmAttendance(at: end))
+        let apple = AppleCalendarEvent(id: "apple", title: "面试", startDate: start, endDate: end, calendarTitle: "工作")
+        let readOnly = BuddyCalendarItem.system(apple)
+        #expect(readOnly.isEntry && !readOnly.isLocalEvent && !readOnly.canConfirmAttendance(at: end))
+        let meeting = RhythmTask(title: "面试", windowStart: start, windowEnd: end, itemType: .event, movePolicy: .proposeOnly)
+        meeting.isInterview = true
+        meeting.priority = .urgent
+        meeting.allowedWindows = [DateInterval(start: start, end: end)]
+        let event = try #require(BuddyCalendarItem.local(meeting))
+        #expect(event.canEditEvent && event.movePolicy == .proposeOnly && event.isInterview && event.priority == .urgent)
+        #expect(!event.replacesWindows(with: DateInterval(start: start, end: end)))
+        #expect(event.replacesWindows(with: DateInterval(start: end, duration: 60)))
+        #expect(!event.canConfirmAttendance(at: start.addingTimeInterval(-60)))
+        #expect(event.canConfirmAttendance(at: start) && event.canConfirmAttendance(at: end))
+        #expect(event.eventOutcome == .scheduled && event.statusLabel == nil)
+        meeting.recordEventOutcome(.attended, now: end)
+        let attended = try #require(BuddyCalendarItem.local(meeting))
+        #expect(attended != event && !attended.canEditEvent && !attended.canConfirmAttendance(at: end))
+        #expect(!attended.done && attended.statusLabel == "已参加")
+    }
+
+    @Test func cancelledEventsCanBeRestoredWithoutBlockingCalendarLanes() throws {
+        let start = try date(17, 14), end = try date(17, 15)
+        let meeting = RhythmTask(title: "聚餐", windowStart: start, windowEnd: end, itemType: .event)
+        meeting.recordEventOutcome(.cancelled, now: start)
+        let task = RhythmTask(title: "写作", windowStart: start, windowEnd: end, itemType: .task)
+        let index = BuddyCalendarIndex(tasks: [meeting, task], systemEvents: [], filter: BuddyCalendarCategory.work.bit)
+        let cancelled = try #require(index[start].first { $0.taskID == meeting.id })
+        #expect(cancelled.inHeader && cancelled.cancelled && !cancelled.canEditEvent)
+        let slots = BuddyCalendarSlot.layout(index[start], on: start, hourHeight: 60, compact: false)
+        #expect(slots.count == 1 && slots.first?.item.taskID == task.id && slots.first?.lanes == 1)
+        meeting.recordEventOutcome(.scheduled, now: start)
+        let restored = try #require(BuddyCalendarItem.local(meeting))
+        #expect(!restored.inHeader && restored.canEditEvent)
+        meeting.windowEnd = nil
+        let invalid = try #require(BuddyCalendarItem.local(meeting))
+        #expect(!invalid.canConfirmAttendance(at: end))
+    }
 }

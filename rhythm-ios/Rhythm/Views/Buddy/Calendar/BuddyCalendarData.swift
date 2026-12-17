@@ -90,7 +90,51 @@ struct BuddyCalendarItem: Identifiable, Hashable {
     var source: String?
     var allDay = false
     var done = false
-    var isEntry = true
+    var itemType: ItemType = .event
+    var movePolicy: MovePolicy = .fixed
+    var eventOutcome: EventOutcome = .scheduled
+    var eventOutcomeAt: Date?
+    var isInterview = false
+    var priority: TaskPriority = .normal
+    var hasExport = false
+    var hasValidEventSlot = false
+    var allowedWindows: [DateInterval] = []
+    var hardDeadline: Date?
+
+    var isEntry: Bool { itemType == .event }
+    var isLocalEvent: Bool { isEntry && taskID != nil }
+    var canEditEvent: Bool { isLocalEvent && eventOutcome == .scheduled }
+    func canConfirmAttendance(at now: Date) -> Bool {
+        canEditEvent && hasValidEventSlot && start <= now
+    }
+    func replacesWindows(with slot: DateInterval) -> Bool {
+        let moved = start != slot.start || end != slot.end
+        return moved && !allowedWindows.isEmpty && !allowedWindows.contains { $0.start <= slot.start && slot.end <= $0.end }
+    }
+    var cancelled: Bool { isLocalEvent && eventOutcome == .cancelled }
+    var inHeader: Bool { allDay || cancelled }
+    var kindLabel: String { taskID == nil ? "Apple 日历" : itemType.label }
+    var kindIcon: String {
+        if taskID == nil { return "calendar" }
+        if itemType == .task { return done ? "checkmark.circle.fill" : "circle" }
+        switch eventOutcome {
+        case .attended: return "calendar.badge.checkmark"
+        case .cancelled: return "calendar.badge.minus"
+        case .scheduled: return "calendar"
+        }
+    }
+    var statusLabel: String? {
+        if done { return "已完成" }
+        guard isLocalEvent else { return nil }
+        switch eventOutcome {
+        case .attended: return "已参加"
+        case .cancelled: return "已取消"
+        case .scheduled: return nil
+        }
+    }
+    var summary: String {
+        [kindLabel, title, timeLabel, category.rawValue, statusLabel].compactMap { $0 }.joined(separator: "，")
+    }
 
     static func local(_ task: RhythmTask) -> Self? {
         guard !task.buddyInbox, task.skippedAt == nil, let start = task.windowStart else { return nil }
@@ -100,8 +144,14 @@ struct BuddyCalendarItem: Identifiable, Hashable {
         let end = task.windowEnd.flatMap { $0 > start ? $0 : nil } ?? fallback
         return Self(id: task.id.uuidString, taskID: task.id, title: task.title,
                     start: start, end: end, category: BuddyCalendarCategory(rawValue: task.buddyCategory) ?? .work,
-                    location: task.buddyLocation, allDay: task.buddyAllDay, done: task.status == .done,
-                    isEntry: task.buddyCalendarEntry)
+                    location: task.buddyLocation, allDay: task.buddyAllDay,
+                    done: task.itemType == .task && task.status == .done,
+                    itemType: task.itemType, movePolicy: task.movePolicy,
+                    eventOutcome: task.eventOutcome, eventOutcomeAt: task.eventOutcomeAt,
+                    isInterview: task.isInterview, priority: task.priority,
+                    hasExport: task.appleCalendarEventIdentifier != nil, hasValidEventSlot: task.isValidEventSlot,
+                    allowedWindows: task.itemType == .event ? task.allowedWindows : [],
+                    hardDeadline: task.deadlineIsHard ? task.deadline : nil)
     }
 
     static func system(_ event: AppleCalendarEvent) -> Self {
@@ -186,7 +236,7 @@ struct BuddyCalendarSlot: Identifiable {
         let end = BuddyDates.adding(.day, 1, to: start)
         let minimum: CGFloat = compact ? 19 : 23
         var result: [Self] = []
-        for event in items where !event.allDay && event.start < end && event.end > start {
+        for event in items where !event.inHeader && event.start < end && event.end > start {
             let startMinute = event.start <= start ? 0 : BuddyDates.minute(event.start)
             let endMinute = event.end >= end ? 1440 : BuddyDates.minute(event.end)
             let y = min(CGFloat(startMinute) * hourHeight / 60, 24 * hourHeight - minimum)

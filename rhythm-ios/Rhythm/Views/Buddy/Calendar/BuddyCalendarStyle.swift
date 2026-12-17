@@ -121,11 +121,17 @@ struct BuddyCalendarRow: View {
                     .frame(width: 4, height: 36)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.title)
-                        .strikethrough(item.done)
+                        .strikethrough(item.done || item.cancelled)
                         .font(.system(size: 16, weight: .semibold))
-                    if let location = item.location ?? item.source, !location.isEmpty {
-                        Text(location).font(.system(size: 12)).foregroundStyle(BuddyCalendarColor.muted)
+                    HStack(spacing: 5) {
+                        Image(systemName: item.kindIcon)
+                        Text(item.kindLabel)
+                        if let status = item.statusLabel { Text(status) }
+                        if let location = item.location ?? item.source, !location.isEmpty {
+                            Text("· " + location).layoutPriority(-1)
+                        }
                     }
+                    .font(.system(size: 12)).foregroundStyle(BuddyCalendarColor.muted)
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -137,7 +143,7 @@ struct BuddyCalendarRow: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(item.title)，\(item.timeLabel)，\(item.category.rawValue)\(item.done ? "，已完成" : "")")
+        .accessibilityLabel(item.summary)
     }
 }
 

@@ -93,6 +93,15 @@ struct BuddyCalendarView: View {
         .onAppear {
             if let stored = store.defaults.object(forKey: Self.filterKey) as? Int { filter = stored }
         }
+        .onChange(of: store.calendarEventID, initial: true) { _, id in
+            guard let id else { return }
+            store.calendarEventID = nil
+            guard let task = store.task(id), let item = BuddyCalendarItem.local(task), item.isLocalEvent else {
+                store.toast("暂时找不到这项活动。")
+                return
+            }
+            panel = .event(item)
+        }
         .onChange(of: filter) { _, value in store.defaults.set(value, forKey: Self.filterKey) }
         .sheet(item: $panel, onDismiss: presentPendingTask) { value in
             sheet(value, items)
@@ -251,7 +260,7 @@ struct BuddyCalendarView: View {
                     .frame(width: 44, height: 44)
                     .background(BuddyCalendarColor.ink, in: Circle())
             }
-            .accessibilityLabel("新建日程")
+            .accessibilityLabel("新建活动")
             .accessibilityIdentifier("calendar.add")
         }
         .padding(.horizontal, week ? 3 : 15)
@@ -344,7 +353,7 @@ struct BuddyCalendarView: View {
             select(item.start)
             focusRevision += 1
         }
-        if let taskID = item.taskID, !item.isEntry {
+        if let taskID = item.taskID, item.itemType == .task {
             if panel != nil {
                 pendingTask = taskID
                 panel = nil
@@ -368,7 +377,7 @@ struct BuddyCalendarView: View {
         case .search:
             BuddyCalendarSearch(events: items.events, selected: selected, includesSystem: queryKey.enabled, open: open)
         case .event(let item):
-            BuddyCalendarDetail(item: item) { panel = .editor(item, item.start) }
+            BuddyCalendarDetail(item: item) { current in panel = .editor(current, current.start) }
         case let .editor(item, date):
             BuddyCalendarEditor(item: item, date: date) { date, category in
                 filter |= category.bit

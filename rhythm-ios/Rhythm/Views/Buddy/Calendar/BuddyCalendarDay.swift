@@ -99,8 +99,8 @@ struct BuddyCalendarDay: View {
                 .frame(height: 44)
                 .padding(.leading, mode == .multi ? gutter : 0)
             }
-            if dates.contains(where: { index[$0].contains(where: \.allDay) }) {
-                allDay(dates)
+            if dates.contains(where: { index[$0].contains(where: \.inHeader) }) {
+                dayHeader(dates)
             }
             CalendarTimeline(dates: dates, selected: selected, gutter: gutter, index: index,
                              hourHeight: $hourHeight, startHour: $startHour, open: open, create: create)
@@ -142,17 +142,19 @@ struct BuddyCalendarDay: View {
         .buddyCalendarSwipe { move($0 * 7) }
     }
 
-    private func allDay(_ dates: [Date]) -> some View {
-        let count = dates.map { day in index[day].filter(\.allDay).count }.max() ?? 0
+    private func dayHeader(_ dates: [Date]) -> some View {
+        let count = dates.map { day in index[day].filter(\.inHeader).count }.max() ?? 0
+        let hasCancelled = dates.contains { index[$0].contains(where: \.cancelled) }
         return HStack(spacing: 0) {
-            Text("全天").font(.caption2).frame(width: gutter)
+            Text(hasCancelled ? "其他" : "全天").font(.caption2).frame(width: gutter)
             ScrollView {
                 HStack(alignment: .top, spacing: 0) {
                     ForEach(dates, id: \.self) { day in
                         VStack(spacing: 2) {
-                            ForEach(index[day].filter(\.allDay)) { item in
+                            ForEach(index[day].filter(\.inHeader)) { item in
                                 Button { open(item) } label: {
-                                    Text(item.title)
+                                    Text((item.cancelled ? "已取消 · " : item.kindLabel + " · ") + item.title)
+                                        .strikethrough(item.cancelled)
                                         .font(.system(size: 12, weight: .medium))
                                         .foregroundStyle(item.category.text)
                                         .lineLimit(1)
@@ -160,6 +162,7 @@ struct BuddyCalendarDay: View {
                                         .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
                                         .background(item.category.tint, in: RoundedRectangle(cornerRadius: 6))
                                 }
+                                .accessibilityLabel(item.summary)
                             }
                         }
                         .frame(maxWidth: .infinity)
@@ -248,7 +251,7 @@ private struct CalendarTimeline: View {
             minute = BuddyDates.minute(selected)
         } else if dates.contains(BuddyDates.day(now)) {
             minute = BuddyDates.minute(now)
-        } else if let first = index[selected].first(where: { !$0.allDay }) {
+        } else if let first = index[selected].first(where: { !$0.inHeader }) {
             minute = first.start < BuddyDates.day(selected) ? 0 : BuddyDates.minute(first.start)
         } else {
             minute = 9 * 60
@@ -367,12 +370,14 @@ private struct CalendarBlock: View {
         }
         .buttonStyle(.plain)
         .opacity(item.done ? 0.78 : 1)
-        .accessibilityLabel("\(item.title)，\(item.timeLabel)，\(item.category.rawValue)\(item.done ? "，已完成" : "")")
+        .accessibilityLabel(item.summary)
     }
 
     private var title: some View {
-        Text((item.done ? "✓ " : "") + item.title)
-            .font(.system(size: width < 124 ? 11 : 14, weight: .semibold))
-            .strikethrough(item.done)
+        HStack(spacing: 3) {
+            Image(systemName: item.kindIcon)
+            Text(item.title).strikethrough(item.done)
+        }
+        .font(.system(size: width < 124 ? 11 : 14, weight: .semibold))
     }
 }

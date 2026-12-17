@@ -112,4 +112,34 @@ final class BuddyCalendarUITests: XCTestCase {
         tap(app.buttons["calendar.home"])
         XCTAssertTrue(app.buttons["buddy.calendar"].waitForExistence(timeout: 5))
     }
+
+    @MainActor
+    func testLocalEventCancellationAttendanceAndCorrection() {
+        let app = launchCalendar()
+        tap(app.buttons["calendar.add"])
+        // A local all-day event has already started, regardless of the time the test runs.
+        let allDay = app.switches["calendar.allDay"].firstMatch
+        XCTAssertTrue(allDay.waitForExistence(timeout: 6))
+        allDay.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        let field = app.textFields["calendar.title"]
+        tap(field)
+        field.typeText("AttendanceDemo")
+        tap(app.buttons["calendar.save"])
+        tap(app.buttons["calendar.search"])
+        let search = app.textFields["calendar.searchField"]
+        tap(search)
+        search.typeText("AttendanceDemo")
+        tap(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "AttendanceDemo")).firstMatch)
+        tap(app.buttons["calendar.cancelEvent"])
+        tap(app.alerts.buttons["确认取消"])
+        let status = app.staticTexts["calendar.eventStatus"]
+        XCTAssertTrue(status.wait(for: \.label, toEqual: "已取消", timeout: 5))
+        XCTAssertFalse(app.buttons["calendar.edit"].exists)
+        tap(app.buttons["calendar.restoreEvent"])
+        tap(app.buttons["calendar.attend"])
+        XCTAssertTrue(status.wait(for: \.label, toEqual: "已参加", timeout: 5))
+        XCTAssertFalse(app.buttons["calendar.edit"].exists)
+        tap(app.buttons["calendar.restoreEvent"])
+        XCTAssertTrue(app.buttons["calendar.edit"].waitForExistence(timeout: 5))
+    }
 }

@@ -74,6 +74,8 @@ flowchart TD
 3. [FastAPI](../rhythm-backend/app/main.py) 提供 `GET /health` 和 `POST /api/v1/parse`。[解析器](../rhythm-backend/app/llm_client.py) 调用兼容 OpenAI 的模型或走后端规则，按[响应结构](../rhythm-backend/app/models.py)返回 `create_tasks`、`update_tasks`、`confidence` 和 `source`。为兼容旧客户端，两个数组保留原名，数组元素可表示任务或活动。服务验证类型、权限、时区、参考时刻、允许窗口和时长，限制最多 20 条摘要。服务未配置模型时使用[时间规则](../rhythm-backend/app/time_intent.py)。模型响应无效时返回 502，客户端可优先采用 [BuddyLocalParser](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyLocalParser.swift)。
 4. [BuddyCaptureDraft](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureDraft.swift) 保存可编辑副本。指代不清时请用户选对象，提交前复查目标状态、时段、截止、时长及同批任务冲突。核对页展示期限，在修正页可以设置、取消或切换硬截止。删除逐项确认，开始和继续走专注页。模型输出没有直接写入日历的权限。[录入排程](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCapturePlanning.swift) 先按允许范围和已授权偏好生成预览，确认时重新计算。若时段或采纳依据变化，需再次核对。没有可用空档时，新任务可留待安排，改期保留原安排。
 
+[日历](../rhythm-ios/Rhythm/Views/Buddy/Calendar/BuddyCalendarView.swift)区分本机任务、本机活动和只读 Apple 日程。[新建日程](../rhythm-ios/Rhythm/Views/Buddy/Calendar/BuddyCalendarSheets.swift)创建活动，用户可标记面试、重要程度及改期权限。活动详情可确认参加、取消和恢复。已取消的活动保留恢复入口，不挤占时间列。确认参加或取消后，先恢复才可改时间。
+
 ### 2.2 当前的两条排程路径
 
 | | 单项调整 | 批量自动排程 |
@@ -133,6 +135,7 @@ flowchart TD
 
 | 模块 | 现有基础 | v1.0 的职责与边界 |
 | --- | --- | --- |
+| 日历 | [日历数据](../rhythm-ios/Rhythm/Views/Buddy/Calendar/BuddyCalendarData.swift)将本机两类事项和外部日程映射到同一个视图 | 仅本机活动提供参加、取消和恢复操作，外部活动保持只读 |
 | Memory | 本机随记、会话休息请求和明确授权的面试偏好 | 区分当下状态、原话和已确认偏好，保留来源、用途和失效条件 |
 | Context Builder | 解析请求已按意图筛选，见[上下文测试](../rhythm-ios/RhythmTests/ContextBuilderTests.swift) | 依据同一时刻的事实，按解析、排程、问候三种用途生成只读快照 |
 | AutoPlan | `AutoPlanEngine` 与 `BuddyAvailability` 读取 `itemType`、`movePolicy` 和活动状态 | 共用约束，返回前后差异、理由和排不下的项，计算过程不写库 |
@@ -458,7 +461,7 @@ flowchart TD
 
 通过[反馈回放](../rhythm-ios/RhythmTests/FeedbackServiceTests.swift)与[反馈集成测试](../rhythm-ios/RhythmTests/FeedbackIntegrationTests.swift)核对采纳、撤销、估时、重启和清空边界。自动写入的记录没有展示时间，不计入用户主动采纳。
 
-继续使用 [录入测试](../rhythm-ios/RhythmTests/BuddyCaptureTests.swift)、[排程测试](../rhythm-ios/RhythmTests/AutoPlanEngineTests.swift)、[任务测试](../rhythm-ios/RhythmTests/BuddyTaskTests.swift) 和 [搭子流程测试](../rhythm-ios/RhythmTests/BuddyFlowTests.swift)。回归验证时固定决策时钟和时区，覆盖 16:00、16:25、16:40 边界、跨午夜免打扰、跳过、无日历权限、预览后新增冲突、重复事件和撤销后再编辑。
+使用[日历单元测试](../rhythm-ios/RhythmTests/BuddyCalendarTests.swift)和[日历界面测试](../rhythm-ios/RhythmUITests/BuddyCalendarUITests.swift)检查活动状态与入口。继续使用 [录入测试](../rhythm-ios/RhythmTests/BuddyCaptureTests.swift)、[排程测试](../rhythm-ios/RhythmTests/AutoPlanEngineTests.swift)、[任务测试](../rhythm-ios/RhythmTests/BuddyTaskTests.swift) 和 [搭子流程测试](../rhythm-ios/RhythmTests/BuddyFlowTests.swift)。回归验证时固定决策时钟和时区，覆盖 16:00、16:25、16:40 边界、跨午夜免打扰、跳过、无日历权限、预览后新增冲突、重复事件和撤销后再编辑。
 
 本轮验证覆盖 iOS 109 项单元测试、16 项搭子界面测试与 15 项 FastAPI 测试。另以本机 HTTP 请求核对健康检查和解析，并用 Swift 解码 6 组规则解析响应。模型提供方通过测试替身验证，未调用线上模型。真机验证范围见[搭子测试记录](buddy-ios.md)。
 

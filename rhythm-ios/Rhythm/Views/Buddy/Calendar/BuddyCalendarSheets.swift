@@ -124,21 +124,29 @@ struct BuddyCalendarSearch: View {
 
 struct BuddyCalendarDetail: View {
     @Environment(\.dismiss) private var dismiss
-    let item: BuddyCalendarItem
-    let edit: () -> Void
+    @Environment(BuddyStore.self) private var store
+    @State private var item: BuddyCalendarItem
+    @State private var confirmingCancellation = false
+    @State private var error: String?
+    let edit: (BuddyCalendarItem) -> Void
+
+    init(item: BuddyCalendarItem, edit: @escaping (BuddyCalendarItem) -> Void) {
+        _item = State(initialValue: item)
+        self.edit = edit
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Button("关闭") { dismiss() }.accessibilityIdentifier("calendar.closeEvent")
                 Spacer()
-                if item.taskID != nil {
-                    Button("编辑", action: edit).fontWeight(.semibold)
+                if item.canEditEvent {
+                    Button("编辑") { edit(item) }.fontWeight(.semibold)
                         .accessibilityIdentifier("calendar.edit")
                 }
             }
             .frame(height: 50)
-            .overlay(Text("日程").fontWeight(.semibold))
+            .overlay(Text(item.kindLabel).fontWeight(.semibold))
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(item.source ?? item.category.rawValue)
@@ -155,7 +163,18 @@ struct BuddyCalendarDetail: View {
                     if let place = item.location, !place.isEmpty {
                         Label(place, systemImage: "mappin.and.ellipse")
                     }
-                    if item.source != nil {
+                    if item.isLocalEvent {
+                        Label(item.movePolicy.label, systemImage: item.movePolicy == .fixed ? "lock" : "calendar.badge.clock")
+                        if item.isInterview || item.priority == .urgent {
+                            HStack(spacing: 14) {
+                                if item.isInterview { Label("面试", systemImage: "person.2") }
+                                if item.priority == .urgent { Label("重要活动", systemImage: "star.fill") }
+                            }
+                        }
+                        Divider()
+                        if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+                        participation
+                    } else {
                         Text("这项安排来自系统日历，如需修改请在「日历」中编辑。").font(.footnote)
                     }
                 }
@@ -169,7 +188,70 @@ struct BuddyCalendarDetail: View {
         .padding(.horizontal, 20)
         .padding(.top, 10)
         .buttonStyle(.plain)
-        .presentationDetents([.height(item.source == nil ? 320 : 375), .large])
+        .presentationDetents([.height(item.isLocalEvent ? 560 : 375), .large])
+        .alert("取消这项活动？", isPresented: $confirmingCancellation) {
+            Button("保留活动", role: .cancel) {}
+            Button("确认取消", role: .destructive) { record(.cancelled) }
+        } message: {
+            Text(item.hasExport
+                 ? "Rhythm 将取消本机提醒并保留活动记录。Apple 日历中的副本会保留。"
+                 : "Rhythm 将取消本机提醒。之后可以从日历恢复活动。")
+        }
+    }
+
+    @ViewBuilder private var participation: some View {
+        if item.eventOutcome == .scheduled {
+            TimelineView(.everyMinute) { clock in
+                let ready = item.canConfirmAttendance(at: clock.date)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(!item.hasValidEventSlot ? "请先编辑活动，补全起止时间。" :
+                            ready ? "活动结束后再确认。提前结束也可以，确认时间将记作实际结束时间。" : "活动开始后，可在结束时确认参加。")
+                        .font(.footnote)
+                    Button { record(.attended) } label: {
+                        Label("已参加并结束", systemImage: "checkmark.circle")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(BuddyCalendarColor.ink, in: Capsule())
+                    }
+                    .disabled(!ready)
+                    .opacity(ready ? 1 : 0.4)
+                    .accessibilityIdentifier("calendar.attend")
+                }
+            }
+            Button("取消活动", role: .destructive) { confirmingCancellation = true }
+                .foregroundStyle(.red)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .accessibilityIdentifier("calendar.cancelEvent")
+        } else {
+            HStack {
+                Text(item.statusLabel ?? "").font(.headline).foregroundStyle(BuddyCalendarColor.ink)
+                    .accessibilityIdentifier("calendar.eventStatus")
+                if let date = item.eventOutcomeAt { Text(BuddyStyle.stamp(date)).font(.footnote) }
+            }
+            if item.cancelled && item.hasExport {
+                Text("Apple 日历中的副本仍保留，请在系统日历中单独处理。").font(.footnote)
+            }
+            Button(item.cancelled ? "恢复活动" : "撤销参加记录") { record(.scheduled) }
+                .font(.headline).foregroundStyle(BuddyCalendarColor.ink)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(BuddyCalendarColor.line, in: Capsule())
+                .accessibilityIdentifier("calendar.restoreEvent")
+        }
+    }
+
+    private func record(_ outcome: EventOutcome) {
+        guard let id = item.taskID, let event = store.task(id), item.isLocalEvent,
+              BuddyCalendarItem.local(event) == item else {
+            error = "活动已有变化，请关闭后重新查看。"
+            return
+        }
+        guard store.setEventOutcome(outcome, for: event), let updated = BuddyCalendarItem.local(event) else {
+            error = "活动状态未更新，请检查活动时间后重试。"
+            return
+        }
+        error = nil
+        item = updated
     }
 }
 
@@ -184,7 +266,11 @@ struct BuddyCalendarEditor: View {
     @State private var day: Date
     @State private var start: Date
     @State private var end: Date
+    @State private var overnight: Bool
     @State private var category: BuddyCalendarCategory
+    @State private var movePolicy: MovePolicy
+    @State private var isInterview: Bool
+    @State private var important: Bool
     @State private var error: String?
     @State private var confirmDeletion = false
 
@@ -193,15 +279,18 @@ struct BuddyCalendarEditor: View {
         self.saved = saved
         let day = BuddyDates.day(date)
         let start = item?.allDay == true ? BuddyDates.preferredEventTime(on: day) : (item?.start ?? date)
-        let limit = BuddyDates.adding(.day, 1, to: day).addingTimeInterval(-60)
-        let end = item?.allDay == false ? item?.end : nil
+        let end = (item?.allDay == false ? item?.end : nil) ?? start.addingTimeInterval(3600)
         _day = State(initialValue: day)
         _start = State(initialValue: start)
-        _end = State(initialValue: end ?? min(start.addingTimeInterval(3600), limit))
+        _end = State(initialValue: end)
+        _overnight = State(initialValue: BuddyDates.day(end) > day)
         _allDay = State(initialValue: item?.allDay ?? false)
         _title = State(initialValue: item?.title ?? "")
         _location = State(initialValue: item?.location ?? "")
         _category = State(initialValue: item?.category ?? .work)
+        _movePolicy = State(initialValue: item?.movePolicy ?? .fixed)
+        _isInterview = State(initialValue: item?.isInterview ?? false)
+        _important = State(initialValue: item?.priority == .urgent)
     }
 
     var body: some View {
@@ -214,13 +303,13 @@ struct BuddyCalendarEditor: View {
             }
             .buttonStyle(.plain)
             .frame(height: 54)
-            .overlay(Text(item == nil ? "新建日程" : "编辑日程").fontWeight(.semibold))
+            .overlay(Text(item == nil ? "新建活动" : "编辑活动").fontWeight(.semibold))
             if let error {
                 Text(error).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
             }
             ScrollView {
                 VStack(spacing: 0) {
-                    TextField("日程标题", text: $title)
+                    TextField("活动标题", text: $title)
                         .font(.system(size: 22, weight: .semibold))
                         .frame(height: 74)
                         .accessibilityIdentifier("calendar.title")
@@ -228,6 +317,7 @@ struct BuddyCalendarEditor: View {
                     DatePicker("日期", selection: $day, displayedComponents: .date).frame(height: 56)
                     Divider()
                     Toggle("全天", isOn: $allDay).frame(height: 56)
+                        .accessibilityIdentifier("calendar.allDay")
                     if !allDay {
                         Divider()
                         HStack(spacing: 5) {
@@ -238,6 +328,14 @@ struct BuddyCalendarEditor: View {
                             DatePicker("结束", selection: $end, displayedComponents: .hourAndMinute).labelsHidden()
                         }
                         .frame(height: 56)
+                        if overnight || BuddyDates.minute(end) <= BuddyDates.minute(start) {
+                            Toggle("次日结束", isOn: $overnight).frame(minHeight: 44)
+                        }
+                    }
+                    if let slot, item?.replacesWindows(with: slot) == true {
+                        Text("新时间超出原可选范围，保存后将以新时段为准。")
+                            .font(.footnote).foregroundStyle(.orange)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     Divider()
                     HStack {
@@ -255,9 +353,27 @@ struct BuddyCalendarEditor: View {
                     TextField("地点（选填）", text: $location)
                         .frame(height: 56)
                         .accessibilityIdentifier("calendar.location")
+                    Divider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker("改期方式", selection: $movePolicy) {
+                            Text(MovePolicy.fixed.label).tag(MovePolicy.fixed)
+                            Text(MovePolicy.proposeOnly.label).tag(MovePolicy.proposeOnly)
+                        }
+                        .pickerStyle(.segmented)
+                        .accessibilityIdentifier("calendar.movePolicy")
+                        Text(movePolicy == .fixed ? "仅在你手动编辑或明确要求改期时更改时间。" : "搭子可以建议新时段，你确认后才会改期。")
+                            .font(.footnote).foregroundStyle(BuddyCalendarColor.muted)
+                    }
+                    .padding(.vertical, 12)
+                    Divider()
+                    Toggle("标记为面试", isOn: $isInterview).frame(minHeight: 48)
+                        .accessibilityIdentifier("calendar.interview")
+                    Divider()
+                    Toggle("重要活动", isOn: $important).frame(minHeight: 48)
+                        .accessibilityIdentifier("calendar.important")
                     if item != nil {
                         Divider()
-                        Button("删除日程", role: .destructive) { confirmDeletion = true }
+                        Button("删除活动", role: .destructive) { confirmDeletion = true }
                             .foregroundStyle(.red)
                             .frame(minHeight: 48)
                     }
@@ -266,49 +382,67 @@ struct BuddyCalendarEditor: View {
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
         }
-        .alert("删除这项日程？", isPresented: $confirmDeletion) {
+        .alert("删除这项活动？", isPresented: $confirmDeletion) {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) {
-                guard let id = item?.taskID, let task = store.task(id), task.buddyCalendarEntry else { return }
+                guard let item, item.canEditEvent, let id = item.taskID, let task = store.task(id),
+                      BuddyCalendarItem.local(task) == item else {
+                    error = "活动已有变化，请重新查看。"
+                    return
+                }
                 dismiss()
                 store.remove(task)
             }
         } message: {
             Text(item?.title ?? "")
         }
-        .presentationDetents([.height(item == nil ? 455 : 510), .large])
+        .presentationDetents([.large])
         .padding(.horizontal, 20)
         .padding(.top, 12)
         .tint(BuddyCalendarColor.ink)
         .foregroundStyle(BuddyCalendarColor.ink)
     }
 
+    private var slot: DateInterval? {
+        if allDay {
+            let begins = BuddyDates.day(day)
+            return DateInterval(start: begins, end: BuddyDates.adding(.day, 1, to: begins))
+        }
+        let endDay = overnight ? BuddyDates.adding(.day, 1, to: day) : day
+        guard let a = BuddyDates.settingClock(start, on: day),
+              let b = BuddyDates.settingClock(end, on: endDay), b > a else { return nil }
+        // Editing a location or a tag should not truncate stored seconds.
+        if let item, item.hasValidEventSlot, !item.allDay,
+           BuddyDates.calendar.isDate(a, equalTo: item.start, toGranularity: .minute),
+           BuddyDates.calendar.isDate(b, equalTo: item.end, toGranularity: .minute) {
+            return DateInterval(start: item.start, end: item.end)
+        }
+        return DateInterval(start: a, end: b)
+    }
+
     private func save() {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let place = location.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { error = "请填写日程标题。"; return }
-        let begins: Date
-        let ends: Date
-        if allDay {
-            begins = BuddyDates.day(day)
-            ends = BuddyDates.adding(.day, 1, to: begins)
-        } else {
-            guard let a = BuddyDates.settingClock(start, on: day),
-                  let b = BuddyDates.settingClock(end, on: day), b > a else {
-                error = "请确认起止时间有效，结束时间应晚于开始时间。"
-                return
-            }
-            begins = a
-            ends = b
+        guard !name.isEmpty else { error = "请填写活动标题。"; return }
+        guard let slot else {
+            error = "请确认起止时间有效，结束时间应晚于开始时间。"
+            return
         }
+        let begins = slot.start, ends = slot.end
         let task: RhythmTask
         if let item {
-            guard let id = item.taskID, let existing = store.task(id), existing.buddyCalendarEntry else {
-                error = "这项日程已经不存在。"
+            guard item.canEditEvent, let id = item.taskID, let existing = store.task(id),
+                  BuddyCalendarItem.local(existing) == item else {
+                error = "活动已有变化，请重新查看。"
                 return
             }
             task = existing
             if task.windowStart != begins || task.windowEnd != ends {
+                if let deadline = item.hardDeadline, ends > deadline {
+                    error = "活动结束时间超出原定截止时间，请重新选择。"
+                    return
+                }
+                if item.replacesWindows(with: slot) { task.allowedWindows = [] }
                 let change = TaskScheduleChange(changeType: .rescheduled, previousWindowStart: task.windowStart,
                                                 previousWindowEnd: task.windowEnd, newWindowStart: begins, newWindowEnd: ends)
                 task.scheduleChanges?.append(change)
@@ -319,9 +453,10 @@ struct BuddyCalendarEditor: View {
         task.title = name
         task.windowStart = begins
         task.windowEnd = ends
-        task.scheduleSource = .manual
-        task.buddyConfirmed = true
-        task.buddyCalendarEntry = true
+        task.itemType = .event
+        task.movePolicy = movePolicy
+        task.isInterview = isInterview
+        task.priority = important ? .urgent : (item?.priority == .low ? .low : .normal)
         task.buddyLocation = place.isEmpty ? nil : place
         task.buddyAllDay = allDay
         task.buddyCategory = category.rawValue
