@@ -45,6 +45,7 @@ struct BuddyTaskSnapshot {
         copy.lastSyncedAt = task.lastSyncedAt
         copy.appleCalendarEventIdentifier = task.appleCalendarEventIdentifier
         copy.appleCalendarSyncedAt = task.appleCalendarSyncedAt
+        copy.appleCalendarFingerprint = task.appleCalendarFingerprint
         copy.buddyCategory = task.buddyCategory
         copy.buddyLocation = task.buddyLocation
         copy.buddyAllDay = task.buddyAllDay

@@ -45,8 +45,8 @@ struct BuddyAvailability {
             }
         }
         if store.calendarEnabled && store.calendarService.accessLevel.canRead {
-            let local = Set(tasks.compactMap(\.appleCalendarEventIdentifier))
-            let appointments = store.calendarService.events(from: day, to: until)
+            let appointments = store.calendarService.events(from: day, to: until, checkingExportsOf: tasks)
+            let local = CalendarService.unchangedExportIDs(for: tasks, in: appointments)
             for event in appointments where !local.contains(event.id) {
                 blocks.append(BuddyBusyTime(title: event.title, start: event.startDate, end: event.endDate))
             }

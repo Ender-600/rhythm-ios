@@ -70,8 +70,9 @@ enum ProactiveContextBuilder {
         guard !urgent.isEmpty || !triggers.isEmpty else { return (context, []) }
         // Fetch EventKit once per evaluation, then discard titles and deduplicate
         // events exported by this app. Lack of access never causes a lock-screen alert.
-        let exported = Set(tasks.compactMap(\.appleCalendarEventIdentifier))
-        let external = store.calendarService.events(from: now, to: horizon).compactMap { event -> DateInterval? in
+        let events = store.calendarService.events(from: now, to: horizon, checkingExportsOf: tasks)
+        let exported = CalendarService.unchangedExportIDs(for: tasks, in: events)
+        let external = events.compactMap { event -> DateInterval? in
             guard !exported.contains(event.id), event.startDate < event.endDate else { return nil }
             return DateInterval(start: event.startDate, end: event.endDate)
         }

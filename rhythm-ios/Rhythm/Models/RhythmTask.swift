@@ -90,6 +90,8 @@ final class RhythmTask {
 
     var appleCalendarEventIdentifier: String?
     var appleCalendarSyncedAt: Date?
+    /// Local digest of the last EventKit export. Older tasks have only the sync date.
+    var appleCalendarFingerprint: Data?
 
     // Stored defaults keep pre-Buddy tasks readable during lightweight migration.
     var buddyCategory: String = "工作"

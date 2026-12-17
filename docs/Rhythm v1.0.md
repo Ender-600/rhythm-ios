@@ -76,7 +76,7 @@ flowchart TD
 | 计算 | [BuddyAvailability](../rhythm-ios/Rhythm/Views/Buddy/Tasks/BuddyAvailability.swift) 把其他已排的未完成任务视为占用，搜索遇到冲突时尝试从对方结束 5 分钟后继续 | [AutoPlanService](../rhythm-ios/Rhythm/Services/AutoPlanService.swift) 合并 300 毫秒内的请求，收集可动任务和障碍，调用纯函数 [AutoPlanEngine](../rhythm-ios/Rhythm/Services/AutoPlanEngine.swift) |
 | 生效 | [BuddyTaskPlan](../rhythm-ios/Rhythm/Views/Buddy/Tasks/BuddyTaskPlan.swift) 支持预览、复查、确认和单次撤销 | 自动模式仅提交获准自动移动的任务。`preview` 返回整批差异与版本，`apply` 复查后写回，`undo` 可恢复最近一次仍有效的批量调整。按设置重设提醒与更新已有日历导出 |
 
-搭子默认在 09:00–21:00 中安排，保护 12:00–13:00 午休，向前看 7 天。自动排程排除已完成和主动放入待安排的任务。进行中事项、有开始时间的手动固定项、已确认时段、本机日历条目以及获准读取的外部非全天事件占用时间。已导出任务以事件 ID 去重。
+搭子默认在 09:00–21:00 中安排，保护 12:00–13:00 午休，向前看 7 天。自动排程排除已完成和主动放入待安排的任务。进行中事项、有开始时间的手动固定项、已确认时段、本机日历条目以及获准读取的外部非全天事件占用时间。单项、批量和问候的忙时计算均只对能核验来源、未被改动且时段仍一致的导出副本去重。无法核实的 Apple 事件继续占用时间。
 
 引擎优先处理有手动排序值的任务，按排序值升序，再比较优先级、截止、创建时间和稳定 ID。单项与批量共用约束引擎，先取允许时段交集，保护忙时与午休，再考虑完整时长、原时段及偏好。无估值时默认 30 分钟。硬截止无解返回 `deadlineConflict`，期望截止溢出标记 `late`。超出或跨过搜索终点的原有安排不重排，仍占用范围内的时间。若求解会清空任一尚未结束的安排，整批保留原状。进行中任务同时保护原时段与当前专注的预计剩余时间。见[排程验证](../rhythm-ios/RhythmTests/AutoPlanV1Tests.swift)。
 
@@ -86,7 +86,7 @@ flowchart TD
 
 ### 2.3 搭子已经记得什么
 
-| 现有能力 | 已经能做 | 还缺什么 |
+| 现有能力 | 已经能做 | 范围与限制 |
 | --- | --- | --- |
 | [首页问候](../rhythm-ios/Rhythm/Views/Buddy/BuddyHome.swift) | [主动策略](../rhythm-ios/Rhythm/Services/ProactivePolicy.swift) 根据硬截止冲突、重要事项真实完成和多次主动推迟选一个话题。检查忙闲、免打扰、同日额度与用户响应 | 首版只在前台首页发起，晚点聊仅在有效期内重新评估 |
 | [本地通知](../rhythm-ios/Rhythm/Services/NotificationScheduler.swift) | 已撤下计划结束问候并清理旧通知。保留用户请求的提醒。[延后提醒](../rhythm-ios/Rhythm/Services/BuddyNotificationRouter.swift)不改变任务时间 | 锁屏主动话题尚未开启 |
@@ -95,7 +95,7 @@ flowchart TD
 
 ### 2.4 数据在哪里
 
-- **本机**保存任务、原始输入、标签、变更、操作日志和随记。部分偏好在 `UserDefaults`。系统日历读取与写入分别控制，删除本机任务可能留下已导出的 Apple 日历副本。
+- **本机**保存任务、原始输入、标签、变更、操作日志和随记。部分偏好在 `UserDefaults`。系统日历读取与写入分别控制，删除本机任务可能留下已导出的 Apple 日历副本。[CalendarService](../rhythm-ios/Rhythm/Services/CalendarService.swift) 在本机保存导出的修改时间与内容摘要，用于复查版本，不另存外部事件备注。已有导出丢失、被修改、改为重复活动或无法读取核验时，保留本机安排，停止覆盖或重建。
 - **解析**与**云同步**相互独立。关闭同步后，点「预览安排」仍可能把输入和任务摘要送到解析服务。Apple Speech 也未强制仅在设备上识别。
 - **可选云同步**由 iOS [SyncService](../rhythm-ios/Rhythm/Services/SyncService.swift) 直连 Supabase。登录、联网并开启后上传有变化的任务与事件日志，当前未实现完整双向同步。新任务可能带 `utterance_text`，日志元数据可能含标题。随记与搭子偏好不在这条上传路径中。
 
@@ -417,6 +417,7 @@ flowchart TD
 - **旧任务保守迁移。** 保留原有时段和锁定状态，缺失的允许范围标为未知。保留 `buddyInbox` 语义，不从历史标题猜测用户授权。旧版「有点累」的通用间隔仍只用于该操作，用户另行确认后才建立面试偏好。
 - **私密数据默认留在设备。** 新增的记忆、触达记录和决策明细使用独立的本机存储。现有 `EventLog.metadata` 可能同步，不把随记原文、情绪、偏好内容或完整上下文塞入其中。决策只保留复核所需的结构化摘要。
 - **清除要覆盖派生数据。** 清空记忆时同时清除相关偏好、派生统计、失效引用和缓存，取消关联待发问候，保留任务与账号。设置重置时间边界，防止旧事件在下次启动时重新生成已删除的统计。
+- **旧日历导出兼容。** 旧任务只有日历 ID 和同步时间，需核对导出标记和事件修改时间，可能识别不到同秒修改。新导出同时核对内容摘要，验证逻辑见[日历导出测试](../rhythm-ios/RhythmTests/CalendarExportSafetyTests.swift)。EventKit 真机读写与权限切换仍需单独核验。
 
 ### 9.3 用什么判断有用
 

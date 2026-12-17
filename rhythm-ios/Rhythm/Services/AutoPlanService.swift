@@ -210,9 +210,9 @@ final class AutoPlanService {
         }
 
         if let calendarService {
-            let taskEventIds = Set(tasks.compactMap(\.appleCalendarEventIdentifier))
-            for event in calendarService.events(from: anchor, to: horizonEnd)
-            where !taskEventIds.contains(event.id) {
+            let events = calendarService.events(from: anchor, to: horizonEnd, checkingExportsOf: tasks)
+            let taskEventIds = CalendarService.unchangedExportIDs(for: tasks, in: events)
+            for event in events where !taskEventIds.contains(event.id) {
                 obstacles.append(AutoPlanObstacle(start: event.startDate, end: event.endDate))
             }
         }
