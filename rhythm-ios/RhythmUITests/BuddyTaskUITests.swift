@@ -87,6 +87,25 @@ final class BuddyTaskUITests: XCTestCase {
     }
 
     @MainActor
+    func testSearchSeparatesTasksAndEventsAndOpensTheEvent() {
+        let app = launch()
+        tap(app.buttons["buddy.inbox"])
+        tap(app.buttons["inbox.search"])
+        let picker = app.segmentedControls.firstMatch
+        let task = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "整理面试笔记")).firstMatch
+        let event = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "产品周会")).firstMatch
+        tap(picker.buttons["任务"])
+        XCTAssertTrue(task.waitForExistence(timeout: 5))
+        XCTAssertFalse(event.exists)
+        tap(picker.buttons["活动"])
+        XCTAssertTrue(event.waitForExistence(timeout: 5))
+        XCTAssertFalse(task.exists)
+        tap(event)
+        XCTAssertTrue(app.buttons["calendar.cancelEvent"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["task.focus"].exists)
+    }
+
+    @MainActor
     func testScheduleFromInboxAndUndo() {
         let app = launch()
         tap(app.buttons["buddy.inbox"])

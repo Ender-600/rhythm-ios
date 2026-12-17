@@ -173,11 +173,11 @@ struct BuddyCaptureView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("capture.delay")
                 }
-                BuddyTaskTip(symbol: "lock.shield", text: "预览时会将输入和相关任务交给解析服务。")
+                BuddyTaskTip(symbol: "lock.shield", text: "预览时会将输入和相关任务或活动摘要发给解析服务。")
             }
             BuddyTaskActions {
                 BuddyPrimary("预览安排", action: preview).accessibilityIdentifier("capture.preview")
-                BuddySecondary("先放入待安排", action: addToInbox).accessibilityIdentifier("capture.inbox")
+                BuddySecondary("作为任务放入待安排", action: addToInbox).accessibilityIdentifier("capture.inbox")
             }
         }
     }

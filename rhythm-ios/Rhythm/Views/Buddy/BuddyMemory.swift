@@ -310,36 +310,47 @@ struct BuddySearch: View {
     @Environment(BuddyStore.self) private var store
     @Query(sort: \RhythmTask.createdAt, order: .reverse) private var tasks: [RhythmTask]
     @Query(sort: \BuddyNote.date, order: .reverse) private var notes: [BuddyNote]
-    @State private var scope = 0
+    private enum Scope: String, CaseIterable {
+        case all = "全部", task = "任务", event = "活动", note = "随记"
+
+        func includes(_ type: ItemType) -> Bool {
+            switch self {
+            case .all: true
+            case .task: type == .task
+            case .event: type == .event
+            case .note: false
+            }
+        }
+    }
+    @State private var scope = Scope.all
     @State private var text = ""
     var body: some View {
-        let items = tasks.filter { text.isEmpty || $0.title.localizedCaseInsensitiveContains(text) }
-        let matches = notes.filter { text.isEmpty || $0.text.localizedCaseInsensitiveContains(text) }
+        let items = tasks.filter { scope.includes($0.itemType) && (text.isEmpty || $0.title.localizedCaseInsensitiveContains(text)) }
+        let matches = (scope == .all || scope == .note) ? notes.filter { text.isEmpty || $0.text.localizedCaseInsensitiveContains(text) } : []
         BuddySheet(title: "搜索") {
             HStack {
                 Image(systemName: "magnifyingglass")
-                TextField("搜索任务和随记", text: $text)
+                TextField("搜索任务、活动和随记", text: $text)
             }.buddyField()
             Picker("分类", selection: $scope) {
-                Text("全部").tag(0)
-                Text("任务").tag(1)
-                Text("随记").tag(2)
+                ForEach(Scope.allCases, id: \.self) { option in
+                    Text(option.rawValue).tag(option)
+                }
             }.pickerStyle(.segmented)
             LazyVStack(spacing: 8) {
-                if scope != 2 {
-                    ForEach(items) { task in
-                        BuddyRow(icon: task.itemType == .event ? "calendar" : "checklist", title: task.title, detail: task.itemType.label + " · " + (task.windowStart.map(BuddyStyle.stamp) ?? "待安排")) {
-                            if task.itemType == .event { store.showEvent(task) }
-                            else { store.push(.detail(task.id)) }
-                        }
+                ForEach(items) { task in
+                    let kind = task.itemType
+                    let time = task.windowStart.map(BuddyStyle.stamp) ?? "待安排"
+                    BuddyRow(icon: kind == .event ? "calendar" : "checklist", title: task.title,
+                             detail: kind.label + " · " + time) {
+                        if kind == .event { store.showEvent(task) }
+                        else { store.push(.detail(task.id)) }
                     }
                 }
-                if scope != 1 {
-                    ForEach(matches) { note in
-                        BuddyRow(icon: "pencil.line", title: note.text, detail: BuddyStyle.stamp(note.date)) { store.push(.insight(note.id)) }
-                    }
+                ForEach(matches) { note in
+                    BuddyRow(icon: "pencil.line", title: note.text, detail: BuddyStyle.stamp(note.date)) { store.push(.insight(note.id)) }
                 }
-                if (scope == 2 || items.isEmpty) && (scope == 1 || matches.isEmpty) { BuddyHint("没找到合适的内容，换个关键词试试。") }
+                if items.isEmpty && matches.isEmpty { BuddyHint("没找到合适的内容，换个关键词试试。") }
             }
         } actions: { EmptyView() }
     }

@@ -111,7 +111,7 @@ struct BuddyPermissions: View {
                             return granted
                         }
                     }))
-                BuddyToggle(icon: "bell", title: "通知", caption: "按你的设置发送任务提醒。主动问候只在首页出现。", isOn: Binding(
+                BuddyToggle(icon: "bell", title: "通知", caption: "按你的设置发送日程提醒。主动问候只在首页出现。", isOn: Binding(
                     get: { store.notificationsEnabled && store.notificationScheduler.isAuthorized },
                     set: { enable in
                         if !enable { store.notificationsEnabled = false; store.updateNotifications(); return }
@@ -215,7 +215,7 @@ struct BuddySettings: View {
         BuddySheet(title: "偏好设置") {
             BuddyHint(store.quietToday ? "好，今天就等你来找我。" : "什么时候聊，你说了算。")
             VStack(spacing: 3) {
-                BuddyToggle(icon: "moon", title: "今天先别问我", caption: "暂停主动问候，保留任务提醒", isOn: $store.quietToday)
+                BuddyToggle(icon: "moon", title: "今天先别问我", caption: "暂停主动问候，保留日程提醒", isOn: $store.quietToday)
                 BuddyRow(icon: "bell", title: "提醒与免打扰") { store.push(.reminders) }
                 BuddyRow(icon: "clock", title: "可安排时段") { store.push(.hours) }
                 BuddyRow(icon: "calendar", title: "日历与权限") { store.push(.permissions) }

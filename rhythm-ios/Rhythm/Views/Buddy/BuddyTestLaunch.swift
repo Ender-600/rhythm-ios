@@ -30,7 +30,9 @@ extension BuddyStore {
         interview.completedAt = now.addingTimeInterval(-600)
         let next = make("整理面试笔记", offset: 30, length: 30, category: "工作")
         next.notes = "先写下一个自己答得好的问题。"
-        _ = make("产品周会", offset: 90, length: 45, category: "工作", fixed: true)
+        let meeting = make("产品周会", offset: 90, length: 45, category: "工作", fixed: true)
+        meeting.itemType = .event
+        meeting.movePolicy = .fixed
         _ = make("沿河慢跑", offset: 180, length: 40, category: "运动")
         for title in ["给小林回邮件", "取快递"] {
             let task = RhythmTask(title: title)

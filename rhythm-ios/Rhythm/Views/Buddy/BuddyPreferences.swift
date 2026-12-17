@@ -26,8 +26,8 @@ struct BuddyReminders: View {
     var body: some View {
         @Bindable var store = store
         BuddySheet(title: "提醒与免打扰") {
-            BuddyHint("按你的节奏来\n可以只暂停问候，保留任务提醒。")
-            BuddyToggle(icon: "bell", title: "任务提醒", isOn: Binding(get: {
+            BuddyHint("按你的节奏来\n可以只暂停问候，保留日程提醒。")
+            BuddyToggle(icon: "bell", title: "日程提醒", isOn: Binding(get: {
                 store.notificationsEnabled && store.notificationScheduler.isAuthorized
             }, set: { on in
                 if on && !store.notificationScheduler.isAuthorized { store.push(.permissions) }
@@ -45,7 +45,7 @@ struct BuddyReminders: View {
                     }
                 }
             }
-            BuddyToggle(icon: "message", title: "主动问候", caption: "每天最多在首页发起一个新话题，帮你回顾重要任务或调整安排。", isOn: $store.checkIn)
+            BuddyToggle(icon: "message", title: "主动问候", caption: "每天最多在首页发起一个新话题，帮你回顾重要事项或调整安排。", isOn: $store.checkIn)
             BuddyToggle(icon: "moon", title: "今天先别问我", caption: "明天自动恢复", isOn: $store.quietToday)
             Text("免打扰时段").font(.subheadline.weight(.medium))
             HStack {
@@ -88,7 +88,7 @@ struct BuddyHours: View {
             if open >= close { Text("结束时间要晚于开始时间。").foregroundStyle(.red) }
             BuddyToggle(icon: "cup.and.saucer", title: "保留午休", caption: "12:00 – 13:00", isOn: $lunch)
             BuddyToggle(icon: "calendar", title: "灵活排程", caption: "预览可用空档，自动调整你已授权的任务", isOn: $flexible)
-            Label("已确认的时间和主动放入待安排的任务不会自动改变。可在任务编辑页允许自动调整。", systemImage: "lock")
+            Label("只会自动调整你已授权的任务。活动、固定任务和待安排任务都保留原状。", systemImage: "lock")
                 .font(.footnote).foregroundStyle(BuddyStyle.muted)
             if let last = store.autoPlanService.lastAppliedProposal, store.autoPlanService.enabled {
                 Button {

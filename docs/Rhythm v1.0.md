@@ -64,7 +64,7 @@ flowchart TD
     Review --> Decision["本机反馈 · 记录方案与实际选择"]
     Save -->|改期、完成、跳过、重新打开| Decision
     Decision -->|已开启且同系列有三条有效用时| Review
-    Input -->|直接放入待安排| Save
+    Input -->|明确作为任务放入待安排| Save
     Save --> Plan["符合条件的任务进入 AutoPlan"]
     Calendar["获准读取的 Apple 日历忙时"] --> Plan
     Save --> Effects["更新界面、提醒和可选日历导出"]
@@ -73,7 +73,7 @@ flowchart TD
 ```
 
 1. [RhythmApp](../rhythm-ios/Rhythm/RhythmApp.swift) 创建 SwiftData 容器与 [BuddyStore](../rhythm-ios/Rhythm/Views/Buddy/BuddyStore.swift)。[MainTabView](../rhythm-ios/Rhythm/Views/MainTabView.swift) 用同一个会话连接首页、录入、日历、专注、随记和设置。
-2. [BuddyCaptureView](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureView.swift) 通过 [LLMService](../rhythm-ios/Rhythm/Services/LLMService.swift) 发送输入文本、时区与参考时间。[Context Builder](../rhythm-ios/Rhythm/Services/ContextBuilder.swift) 对普通新建请求不附带任务。「明天下午五点前完成周报」即使匹配到已有标题，也只发送新目标本身。操作已有事项时，先筛选标题、动作和时间相关候选，最多发送 20 条摘要，包含标题、类型、权限、任务状态、优先级和起止时间。只有明确指向本机活动标题的改期或取消操作才会附带对应活动。不提供本机 ID、外部日历条目、地点、出席结果或随记。语音转写依赖系统权限和识别可用性。「先放入待安排」跳过解析，明确作为 Task 保存。
+2. [BuddyCaptureView](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureView.swift) 通过 [LLMService](../rhythm-ios/Rhythm/Services/LLMService.swift) 发送输入文本、时区与参考时间。[Context Builder](../rhythm-ios/Rhythm/Services/ContextBuilder.swift) 对普通新建请求不附带任务。「明天下午五点前完成周报」即使匹配到已有标题，也只发送新目标本身。操作已有事项时，先筛选标题、动作和时间相关候选，最多发送 20 条摘要，包含标题、类型、权限、任务状态、优先级和起止时间。只有明确指向本机活动标题的改期或取消操作才会附带对应活动。不提供本机 ID、外部日历条目、地点、出席结果或随记。语音转写依赖系统权限和识别可用性。「作为任务放入待安排」跳过解析，直接把原文保存为一条 Task。
 3. [FastAPI](../rhythm-backend/app/main.py) 提供 `GET /health` 和 `POST /api/v1/parse`。[解析器](../rhythm-backend/app/llm_client.py) 调用兼容 OpenAI 的模型或走后端规则，按[响应结构](../rhythm-backend/app/models.py)返回 `create_tasks`、`update_tasks`、`confidence` 和 `source`。为兼容旧客户端，两个数组保留原名，数组元素可表示任务或活动。服务验证类型、权限、时区、参考时刻、允许窗口和时长，限制最多 20 条摘要。服务未配置模型时使用[时间规则](../rhythm-backend/app/time_intent.py)。模型响应无效时返回 502，客户端可优先采用 [BuddyLocalParser](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyLocalParser.swift)。
 4. [BuddyCaptureDraft](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureDraft.swift) 保存可编辑副本。指代不清时请用户选对象，提交前复查目标状态、时段、截止、时长及同批任务冲突。核对页展示期限，在修正页可以设置、取消或切换硬截止。删除逐项确认，开始和继续走专注页。模型输出没有直接写入日历的权限。[录入排程](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCapturePlanning.swift) 先按允许范围和已授权偏好生成预览，确认时重新计算。若时段或采纳依据变化，需再次核对。没有可用空档时，新任务可留待安排，改期保留原安排。
 
@@ -81,19 +81,21 @@ flowchart TD
 
 [日历](../rhythm-ios/Rhythm/Views/Buddy/Calendar/BuddyCalendarView.swift)区分本机任务、本机活动和只读 Apple 日程。[新建日程](../rhythm-ios/Rhythm/Views/Buddy/Calendar/BuddyCalendarSheets.swift)创建活动，用户可标记面试、重要程度及改期权限。活动详情可确认参加、取消和恢复。已取消的活动保留恢复入口，不挤占时间列。休息页的下一项和改期页的当天安排只列出仍有效的事项。确认参加或取消后，先恢复才可改时间。
 
+待安排仅收任务。右上角的[搜索](../rhythm-ios/Rhythm/Views/Buddy/BuddyMemory.swift)提供全部、任务、活动和随记四个范围。搜索只查设备中的标题或随记正文，选择活动进入对应日历详情。日程提醒可覆盖任务和活动，主动问候独立开关。
+
 ### 2.2 当前的两条排程路径
 
 | | 单项调整 | 批量自动排程 |
 | --- | --- | --- |
 | 入口 | 改期、稍后、从待安排选时间、「有点累」 | 启动、任务保存或排程设置变化后请求重排 |
-| 计算 | [BuddyAvailability](../rhythm-ios/Rhythm/Views/Buddy/Tasks/BuddyAvailability.swift) 把其他已排的未完成任务视为占用，搜索遇到冲突时尝试从对方结束 5 分钟后继续 | [AutoPlanService](../rhythm-ios/Rhythm/Services/AutoPlanService.swift) 合并 300 毫秒内的请求，收集可动任务和障碍，调用纯函数 [AutoPlanEngine](../rhythm-ios/Rhythm/Services/AutoPlanEngine.swift) |
+| 计算 | [BuddyAvailability](../rhythm-ios/Rhythm/Views/Buddy/Tasks/BuddyAvailability.swift) 把未完成的已排任务和已安排的活动视为占用，搜索遇到冲突时尝试从对方结束 5 分钟后继续 | [AutoPlanService](../rhythm-ios/Rhythm/Services/AutoPlanService.swift) 合并 300 毫秒内的请求，收集可动任务和障碍，调用纯函数 [AutoPlanEngine](../rhythm-ios/Rhythm/Services/AutoPlanEngine.swift) |
 | 生效 | [BuddyTaskPlan](../rhythm-ios/Rhythm/Views/Buddy/Tasks/BuddyTaskPlan.swift) 支持预览、复查、确认和单次撤销 | 自动模式仅提交获准自动移动的任务。`preview` 返回整批差异与版本，`apply` 复查后写回，`undo` 可恢复最近一次仍有效的批量调整。按设置重设提醒与更新已有日历导出 |
 
 搭子默认在 09:00–21:00 中安排，保护 12:00–13:00 午休，向前看 7 天。批量排程只接收 `itemType == .task`、`movePolicy == .automatic`、未开始且不在待安排中的非全天任务。单项和批量都避开已安排活动，已取消和已确认结束的本机活动释放时段。进行中事项、有开始时间的手动固定项、已确认时段、本机日历条目以及获准读取的外部非全天事件占用时间。单项、批量和问候的忙时计算均只对能核验来源、未被改动且时段仍一致的导出副本去重。无法核实的 Apple 事件继续占用时间。
 
 引擎优先处理有手动排序值的任务，按排序值升序，再比较优先级、截止、创建时间和稳定 ID。单项与批量共用约束引擎，先取允许时段交集，保护忙时与午休，再考虑完整时长、原时段及偏好。无估值时默认 30 分钟。硬截止无解返回 `deadlineConflict`，期望截止溢出标记 `late`。超出或跨过搜索终点的原有安排不重排，仍占用范围内的时间。若求解会清空任一尚未结束的安排，整批保留原状。进行中任务同时保护原时段与当前专注的预计剩余时间。见[排程验证](../rhythm-ios/RhythmTests/AutoPlanV1Tests.swift)。
 
-**「今晚看书」为什么需要重新设计？** 早期 Quick Add 把「今晚」交给可移动的自动任务，引擎拿不到原始允许范围，可能改排到上午。当前 Buddy 已加保护。以「今晚看书半小时」为例，中文本地规则会生成 19:00–19:30 的草稿，默认确认后标为 `task + proposeOnly`，后台不会把它挪到上午。明确指定的时间默认是 `fixed`，未给时间则进 `buddyInbox`。
+**「今晚看书」为什么需要重新设计？** 早期 Quick Add 把「今晚」交给可移动的自动任务，引擎拿不到原始允许范围，可能改排到上午。当前 Buddy 已加保护。以「今晚看书半小时」为例，中文本地规则会生成 19:00–19:30 的草稿，默认确认后标为 `task + proposeOnly`，后台不会把它挪到上午。明确指定的时间默认是 `fixed`。未给时间的任务进入 `buddyInbox`，未给时间的活动要先补齐时段。
 
 **新引擎支持只在今晚的范围内灵活移动。** 新版 [意图模型](../rhythm-ios/Rhythm/Models/VoiceIntent.swift) 分开接收 `time_kind`、`allowed_windows`、`duration_minutes` 和硬截止标志。SwiftData 保存允许范围和时长来源，旧任务保留原估时及软截止。中文本地规则也保留早、午、晚等范围。旧服务返回的宽泛灵活区间按可选范围处理，避免把 19:00–22:00 算成 180 分钟的工作量。见[兼容性测试](../rhythm-ios/RhythmTests/TimeIntentTests.swift)。见[录入与排程集成测试](../rhythm-ios/RhythmTests/CapturePlanningTests.swift)。[第 6 节](#6-autoplan)把允许范围、所需时长、实际时段和改动权限分开。
 
@@ -161,7 +163,28 @@ SwiftData 是本机事项的来源。可选云端表沿用 `tasks` 名称，用 
 | 明天下午三点面试 | `event` | `fixed` | 其他事项避开这段时间，可手动改期 |
 | 时间可以商量的聚餐 | `event` | `proposeOnly` | 允许预览候选时间，改期需要确认 |
 
-任务状态和活动结果各自独立。活动仅允许从已安排转到已参加或已取消，先恢复为已安排才能更正结果。确认参加记录用户确认结束的时间，不写任务完成时间和用时。类型决定可执行的操作，权限决定谁能移动时间。两者各有独立存储字段。活动可能涉及第三方，首版不开放自动移动，收到不支持的 `automatic` 时按固定处理。活动是否参加与任务是否完成分别记录。
+**先判断它是什么，再决定谁能改时间。** 例如「明天下午三点面试，然后五点写周报」。两项都有明确时间，也都默认固定。用户可以单独给写周报开启自动调整。面试会继续占用原时段。
+
+```mermaid
+flowchart TD
+    Parse["Agent 按分句识别"] --> Check{"类型有把握吗？"}
+    Check -->|否| Ask["请用户选任务或活动"]
+    Ask --> Type{"ItemType"}
+    Check -->|是| Type
+    Type -->|task| Work["Task · 可专注、完成、跳过"]
+    Type -->|event| Slot{"Event · 起止时间有效吗？"}
+    Slot -->|否| Choose["补全时段，保留草稿"]
+    Choose --> Slot
+    Slot -->|是| Attend["Event · 可确认参加或取消"]
+    Work --> TaskPolicy{"MovePolicy 是 automatic 且已授权？"}
+    TaskPolicy -->|是| Auto["仅符合条件的任务可参与自动重排"]
+    TaskPolicy -->|否| Policy{"MovePolicy"}
+    Attend --> Policy
+    Policy -->|fixed| Fixed["保留原时间，允许用户手动编辑"]
+    Policy -->|proposeOnly| Review["提供候选，确认后改期"]
+```
+
+**出席与完成分开记录。** 活动从已安排转为已参加或已取消。更正前先恢复为已安排。「已参加并结束」用确认时刻记录实际结束，不写任务完成时间或用时。活动可能涉及其他参与者，v1.0 只开放固定和改期前确认。模型无权授予自动移动权限，本机遇到带 `automatic` 的活动会按固定处理。
 
 ## 4 Memory
 
@@ -453,7 +476,7 @@ flowchart TD
 
 ### 9.2 数据迁移与隐私
 
-- **事项兼容。** 新增字段均可空。旧记录按 `buddyCalendarEntry` 区分活动和任务，手动、全天和旧活动仍固定，已确认或待安排的灵活任务仍需确认，原有自动任务保留权限。显式字段优先，未知权限按固定处理。删除撤销保留类型、权限、活动结果和确认时间。见[模型测试](../rhythm-ios/RhythmTests/ItemDomainTests.swift)。
+- **事项兼容。** 新增字段均可空。旧记录按 `buddyCalendarEntry` 区分活动和任务，手动、全天和旧活动仍固定，已确认或待安排的灵活任务仍需确认，原有自动任务保留权限。显式字段优先，未知权限按固定处理。删除撤销保留类型、权限、活动结果和确认时间。见[模型测试](../rhythm-ios/RhythmTests/ItemDomainTests.swift)。另在 macOS 上用改动前的 `818a85b` 模型写入临时 SwiftData 库，再用新模型验证旧活动、固定任务、待安排任务和自动任务。写入新权限和出席结果后重新打开，字段均保留。
 - **可选云端迁移。** 已有 Supabase 项目可执行[扩展脚本](../rhythm-backend/migrations/001_item_type_and_move_policy.sql)。两列均可空，旧行在下一次有变更并上传时补齐，不按标题猜测。设备先探测列，明确缺列才按旧格式上传任务，活动保留待同步并在账号页提示。网络、鉴权失败不触发降级。见[同步测试](../rhythm-ios/RhythmTests/ItemSyncTests.swift)。
 - **旧任务保守迁移。** 保留原有时段和锁定状态，缺失的允许范围标为未知。保留 `buddyInbox` 语义，不从历史标题猜测用户授权。旧版「有点累」的通用间隔仍只用于该操作，用户另行确认后才建立面试偏好。
 - **私密数据默认留在设备。** 新增的记忆、触达记录和决策明细使用独立的本机存储。现有 `EventLog.metadata` 可能同步，不把随记原文、情绪、偏好内容或完整上下文塞入其中。决策只保留复核所需的结构化摘要。
@@ -483,6 +506,9 @@ flowchart TD
 2. **记忆与排程。** 将一项活动标记为面试。在「我的记忆 → 排程偏好」开启面试后休息 30 分钟。用覆盖面试结束后空档的灵活任务比较启用和暂停的预览。只在偏好实际改变结果时显示理由。明确指定固定时间应优先。
 3. **主动问候。** 在非静默时段为一场已开始的面试确认参加，确保未来 10 分钟没有其他占用，确认今天尚无新话题且没有写过该活动的回顾。结束 5 分钟后、60 分钟内返回首页，检查问候及「晚点聊」。关闭主动问候后，手动录入和改期仍可用。
 4. **观察估时。** 开启「隐私与数据 → 参考同系列历史用时」。在修正或任务编辑页新建系列，关联另外两次任务，用专注完成页记录 55、50、60 分钟。下次未指定时长的新任务选择该系列后，预览应为 55 分钟。明确输入半小时则采用 30 分钟。
+5. **分类与权限。** 预览「明天下午三点面试，然后五点写周报」，核对同一天的 15:00 活动和 17:00 任务。前者提供取消和出席操作，后者提供专注和完成。试着只给周报开启自动调整，检查面试仍被保护。再录入「明天下午三点小王」，应先确认类型。无时间的活动需要补齐时段后才能保存。
+6. **活动结果。** 取消一场本机活动，检查该时段是否从本机占用中移除，恢复后重新占用。已导出或外部日程仍可能占用同一时段。确认参加后才按实际结束时间计算活动回顾，撤回出席会让旧回顾与尚未提交的休息预览失效。
+7. **搜索与跳转。** 从待安排打开搜索。选择「任务」只能看到任务，选择「活动」只能看到活动。点击活动应打开日历详情，显示出席或取消操作。见[任务与搜索界面测试](../rhythm-ios/RhythmUITests/BuddyTaskUITests.swift)。
 
 ### 9.5 仓库阅读地图
 

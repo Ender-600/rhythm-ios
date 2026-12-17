@@ -218,8 +218,9 @@ private struct BuddyInbox: View {
         VStack(spacing: 0) {
             BuddyHeader("待安排") {
                 HStack(spacing: 6) {
-                    BuddyCircle("magnifyingglass", "搜索任务与随记") { store.push(.search) }
-                    BuddyCircle("plus", "添加任务") { store.push(.capture(false)) }
+                    BuddyCircle("magnifyingglass", "搜索任务、活动和随记") { store.push(.search) }
+                        .accessibilityIdentifier("inbox.search")
+                    BuddyCircle("plus", "添加任务或活动") { store.push(.capture(false)) }
                 }
             }
             BuddyTaskBody {
