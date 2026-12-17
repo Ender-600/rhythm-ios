@@ -52,6 +52,10 @@ struct BuddyTaskSnapshot {
         copy.buddyCalendarEntry = task.buddyCalendarEntry
         copy.buddyInbox = task.buddyInbox
         copy.buddyConfirmed = task.buddyConfirmed
+        copy.itemTypeRaw = task.itemTypeRaw
+        copy.movePolicyRaw = task.movePolicyRaw
+        copy.eventOutcomeRaw = task.eventOutcomeRaw
+        copy.eventOutcomeAt = task.eventOutcomeAt
         self.copy = copy
 
         tags = task.tags

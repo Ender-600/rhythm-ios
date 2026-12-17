@@ -25,6 +25,86 @@ final class RhythmTask {
     var utteranceText: String? // Original speech, preserved
     var createdAt: Date
     
+    // Optional for lightweight migration. Older rows are interpreted without
+    // reclassifying a title or changing any previous scheduling permissions.
+    var itemTypeRaw: String?
+    var movePolicyRaw: String?
+    var eventOutcomeRaw: String?
+    var eventOutcomeAt: Date?
+
+    var itemType: ItemType {
+        get {
+            if let itemTypeRaw { return ItemType(rawValue: itemTypeRaw) ?? .event }
+            return buddyCalendarEntry ? .event : .task
+        }
+        set {
+            itemTypeRaw = newValue.rawValue
+            buddyCalendarEntry = newValue == .event
+            if newValue == .event {
+                buddyInbox = false
+                seriesID = nil
+                if movePolicyRaw == MovePolicy.automatic.rawValue { movePolicy = .fixed }
+            } else {
+                eventOutcomeRaw = nil
+                eventOutcomeAt = nil
+            }
+        }
+    }
+
+    var movePolicy: MovePolicy {
+        get {
+            if let movePolicyRaw {
+                return (MovePolicy(rawValue: movePolicyRaw) ?? .fixed).allowed(for: itemType)
+            }
+            if itemType == .event || scheduleSource == .manual || buddyAllDay { return .fixed }
+            if buddyConfirmed || buddyInbox || itemTypeRaw != nil { return .proposeOnly }
+            // The old scheduler owned unconfirmed .auto and unslotted non-inbox tasks.
+            return .automatic
+        }
+        set {
+            let policy = newValue.allowed(for: itemType)
+            movePolicyRaw = policy.rawValue
+            // Compatibility for old views. These fields never override an explicit policy.
+            buddyConfirmed = policy != .automatic
+            scheduleSource = windowStart == nil ? .none : (policy == .fixed ? .manual : .auto)
+        }
+    }
+
+    var eventOutcome: EventOutcome {
+        get { eventOutcomeRaw.flatMap(EventOutcome.init(rawValue:)) ?? .scheduled }
+        set { eventOutcomeRaw = newValue.rawValue }
+    }
+
+    var isValidEventSlot: Bool {
+        guard let windowStart, let windowEnd else { return false }
+        return windowStart < windowEnd
+    }
+
+    var isActiveItem: Bool {
+        itemType == .task ? status != .done : eventOutcome == .scheduled
+    }
+
+    var canAutoPlan: Bool {
+        itemType == .task && movePolicy == .automatic && status == .notStarted && !buddyInbox && !buddyAllDay
+    }
+
+    /// An elapsed time slot alone is never evidence of participation.
+    var confirmedActivityEnd: Date? {
+        if itemType == .event { return eventOutcome == .attended ? eventOutcomeAt : nil }
+        return status == .done && skippedAt == nil ? completedAt : nil
+    }
+
+    @discardableResult
+    func recordEventOutcome(_ outcome: EventOutcome, now: Date = .now) -> Bool {
+        guard itemType == .event, isValidEventSlot, let start = windowStart,
+              outcome != eventOutcome, eventOutcome == .scheduled || outcome == .scheduled,
+              outcome != .attended || start <= now else { return false }
+        eventOutcome = outcome
+        eventOutcomeAt = outcome == .scheduled ? nil : now
+        markDirty()
+        return true
+    }
+
     // MARK: - Time Window (flexible, not rigid deadlines)
     
     var windowStart: Date?
@@ -142,7 +222,9 @@ final class RhythmTask {
         windowStart: Date? = nil,
         windowEnd: Date? = nil,
         priority: TaskPriority = .normal,
-        openingAction: String? = nil
+        openingAction: String? = nil,
+        itemType: ItemType? = nil,
+        movePolicy: MovePolicy? = nil
     ) {
         self.id = UUID()
         self.title = title
@@ -165,6 +247,8 @@ final class RhythmTask {
         self.appleCalendarSyncedAt = nil
         self.tags = []
         self.scheduleChanges = []
+        if let itemType { self.itemType = itemType }
+        if let movePolicy { self.movePolicy = movePolicy }
     }
 }
 
@@ -173,7 +257,7 @@ final class RhythmTask {
 extension RhythmTask {
     /// Start working on the task
     func start() {
-        guard status != .inProgress else { return }
+        guard itemType == .task, status != .inProgress else { return }
         
         if openedAt == nil {
             openedAt = Date()
@@ -185,7 +269,7 @@ extension RhythmTask {
     
     /// Pause the task
     func pause() {
-        guard status == .inProgress else { return }
+        guard itemType == .task, status == .inProgress else { return }
         
         // Accumulate active time
         if let opened = openedAt, pausedAt == nil {
@@ -199,7 +283,7 @@ extension RhythmTask {
     
     /// Resume from pause
     func resume() {
-        guard status == .inProgress, pausedAt != nil else { return }
+        guard itemType == .task, status == .inProgress, pausedAt != nil else { return }
         pausedAt = nil
         openedAt = Date() // Reset for new active period
         markDirty()
@@ -207,6 +291,7 @@ extension RhythmTask {
     
     /// Mark as complete
     func complete(actualMinutes: Int? = nil) {
+        guard itemType == .task else { return }
         // Finalize active time
         if status == .inProgress, pausedAt == nil, let opened = openedAt {
             totalActiveSeconds += Date().timeIntervalSince(opened)
@@ -220,6 +305,7 @@ extension RhythmTask {
     
     /// Skip the task (no shame)
     func skip() {
+        guard itemType == .task else { return }
         status = .done
         skippedAt = Date()
         markDirty()
@@ -232,6 +318,7 @@ extension RhythmTask {
         option: SnoozeOption? = nil,
         reason: String? = nil
     ) {
+        guard itemType == .task else { return }
         // Record the change
         let change = TaskScheduleChange(
             changeType: .snoozed,
@@ -258,7 +345,7 @@ extension RhythmTask {
         
         snoozeCount += 1
         lastSnoozedAt = Date()
-        scheduleSource = .manual // Snoozing is explicit user intent; pin the new window
+        movePolicy = .fixed
         markDirty()
     }
     
@@ -293,7 +380,7 @@ extension RhythmTask {
     /// Whether the window has passed
     var isOverdue: Bool {
         guard let end = windowEnd else { return false }
-        return Date() > end && status != .done
+        return itemType == .task && Date() > end && status != .done
     }
     
     /// Time until window starts
