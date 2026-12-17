@@ -57,13 +57,15 @@ struct BuddyCaptureView: View {
             case .edit(let index):
                 BuddyCorrectPage(text: text, item: drafts[index], cancel: back) { draft in
                     drafts[index] = draft
+                    drafts[index].plan(in: store, tasks: tasks, now: .now)
                     step = .review
                 }.id(index)
             case .choose(let index):
                 BuddyChoosePage(text: text, draft: drafts[index], tasks: tasks, restart: restart, cancel: back) { task in
                     drafts[index].target(task)
                     step = .review
-                    if drafts.count == 1, drafts[index].isMove,
+                    drafts[index].plan(in: store, tasks: tasks, now: .now)
+                    if drafts.count == 1, drafts[index].useSimpleMoveSheet,
                        drafts[index].minutes == task.buddyDurationMinutes,
                        let start = drafts[index].start {
                         store.push(.proposal(task.id, start))
@@ -75,6 +77,8 @@ struct BuddyCaptureView: View {
                     step = .edit(block.index)
                 } accept: { date in
                     drafts[block.index].start = date
+                    drafts[block.index].userSelectedSlot = true
+                    drafts[block.index].plan(in: store, tasks: tasks, now: .now)
                     step = .review
                 }
             }
@@ -330,6 +334,7 @@ struct BuddyCaptureView: View {
                                           note: nil, rawUtterance: cleaned, confidence: 0)
             drafts = [BuddyCaptureDraft(create: create)]
         }
+        for i in drafts.indices { drafts[i].plan(in: store, tasks: tasks, now: .now) }
         if drafts.count == 1, drafts[0].intent != nil, drafts[0].targetID == nil {
             step = .choose(0)
         } else {
@@ -382,7 +387,21 @@ struct BuddyCaptureView: View {
             store.toast("一次只能专注一件事，请选一项开始")
             return
         }
-        if selected.count == 1, let item = selected.first, item.isMove, let target = item.targetID, let start = item.start,
+        for i in drafts.indices where drafts[i].enabled {
+            let previous = drafts[i]
+            drafts[i].plan(in: store, tasks: tasks, now: .now)
+            let refreshed = drafts[i]
+            if previous.start != refreshed.start || previous.preferenceIDs != refreshed.preferenceIDs {
+                store.toast("空档或偏好有变化，请核对新的建议。")
+                return
+            }
+            guard !refreshed.needsNewSlot else {
+                store.toast("请另选时间，或保留原安排。")
+                step = .edit(i)
+                return
+            }
+        }
+        if selected.count == 1, let item = selected.first, item.useSimpleMoveSheet, let target = item.targetID, let start = item.start,
            targets[target]?.buddyDurationMinutes == item.minutes {
             store.push(.proposal(target, start))
             return
@@ -409,6 +428,7 @@ struct BuddyCaptureView: View {
         guard changed.isEmpty || store.save(changed) else { return }
         for (draft, task) in zip(edits, changed) {
             draft.recordUpdate(to: task, in: store.eventLogService)
+            store.memory.recordUse(draft.preferenceIDs, at: .now)
         }
         store.captureDraft = ""
         if let id = focus.first?.targetID {

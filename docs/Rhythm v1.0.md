@@ -62,7 +62,7 @@ flowchart TD
 1. [RhythmApp](../rhythm-ios/Rhythm/RhythmApp.swift) 创建 SwiftData 容器与 [BuddyStore](../rhythm-ios/Rhythm/Views/Buddy/BuddyStore.swift)。[MainTabView](../rhythm-ios/Rhythm/Views/MainTabView.swift) 用同一个会话连接首页、录入、日历、专注、随记和设置。
 2. [BuddyCaptureView](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureView.swift) 通过 [LLMService](../rhythm-ios/Rhythm/Services/LLMService.swift) 发送输入文本、时区与参考时间。[Context Builder](../rhythm-ios/Rhythm/Services/ContextBuilder.swift) 对普通新建请求不附带任务。需要操作已有任务时，先筛选标题、动作和时间相关候选，最多发送 20 条未完成任务的标题、状态、优先级和起止时间，不含本机 ID、外部日历条目或随记。语音转写依赖系统权限和识别可用性。「先放入待安排」跳过解析。
 3. [FastAPI](../rhythm-backend/app/main.py) 提供 `GET /health` 和 `POST /api/v1/parse`。[解析器](../rhythm-backend/app/llm_client.py) 调用兼容 OpenAI 的模型或走后端规则，按[响应结构](../rhythm-backend/app/models.py)返回 `create_tasks`、`update_tasks`、`confidence` 和 `source`。新版服务验证时区、参考时刻、允许窗口和时长，限制最多 20 条摘要。服务未配置模型时使用[时间规则](../rhythm-backend/app/time_intent.py)。模型响应无效时返回 502，客户端可优先采用 [BuddyLocalParser](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyLocalParser.swift)。
-4. [BuddyCaptureDraft](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureDraft.swift) 保存可编辑副本。指代不清时请用户选对象，提交前复查目标状态及同批任务冲突。删除逐项确认，开始和继续走专注页。模型输出没有直接写入日历的权限。
+4. [BuddyCaptureDraft](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureDraft.swift) 保存可编辑副本。指代不清时请用户选对象，提交前复查目标状态及同批任务冲突。删除逐项确认，开始和继续走专注页。模型输出没有直接写入日历的权限。[录入排程](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCapturePlanning.swift) 先按允许范围和已授权偏好生成预览，确认时重新计算。若时段或采纳依据变化，需再次核对。没有可用空档时，新任务可留待安排，改期保留原安排。
 
 ### 2.2 当前的两条排程路径
 
@@ -78,7 +78,7 @@ flowchart TD
 
 **「今晚看书」为什么需要重新设计？** 早期 Quick Add 把「今晚」交给可移动的自动任务，引擎拿不到原始允许范围，可能改排到上午。当前 Buddy 已加保护。以「今晚看书半小时」为例，中文本地规则会生成 19:00–19:30 的草稿，确认后标为 `.auto + buddyConfirmed`，后台不会把它挪到上午。明确指定的时间通常是 `.manual`，未给时间则进 `buddyInbox`。
 
-**新引擎支持只在今晚的范围内灵活移动。** 新版 [意图模型](../rhythm-ios/Rhythm/Models/VoiceIntent.swift) 分开接收 `time_kind`、`allowed_windows`、`duration_minutes` 和硬截止标志。SwiftData 保存允许范围和时长来源，旧任务保留原估时及软截止。中文本地规则也保留早、午、晚等范围。旧服务返回的宽泛灵活区间按可选范围处理，避免把 19:00–22:00 算成 180 分钟的工作量。见[兼容性测试](../rhythm-ios/RhythmTests/TimeIntentTests.swift)。[第 6 节](#6-autoplan)把允许范围、所需时长、实际时段和改动权限分开。
+**新引擎支持只在今晚的范围内灵活移动。** 新版 [意图模型](../rhythm-ios/Rhythm/Models/VoiceIntent.swift) 分开接收 `time_kind`、`allowed_windows`、`duration_minutes` 和硬截止标志。SwiftData 保存允许范围和时长来源，旧任务保留原估时及软截止。中文本地规则也保留早、午、晚等范围。旧服务返回的宽泛灵活区间按可选范围处理，避免把 19:00–22:00 算成 180 分钟的工作量。见[兼容性测试](../rhythm-ios/RhythmTests/TimeIntentTests.swift)。见[录入与排程集成测试](../rhythm-ios/RhythmTests/CapturePlanningTests.swift)。[第 6 节](#6-autoplan)把允许范围、所需时长、实际时段和改动权限分开。
 
 ### 2.3 搭子已经记得什么
 

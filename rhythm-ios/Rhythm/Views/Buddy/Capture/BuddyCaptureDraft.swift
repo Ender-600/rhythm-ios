@@ -16,6 +16,9 @@ struct BuddyCaptureDraft: Identifiable {
     var allowedWindows: [DateInterval] = []
     var isInterview = false
     var planningMessage: String?
+    var preferenceIDs: [UUID] = []
+    var userSelectedSlot = false
+    var minimumStart: Date?
     var enabled = true
     var intent: UpdateTaskIntent?
     var targetID: UUID?
@@ -137,13 +140,15 @@ struct BuddyCaptureDraft: Identifiable {
         start = task.windowStart
         guard isMove else { return }
         let params = intent.parameters
-        allowedWindows = params?.newSchedule?.allowedWindows ?? task.allowedWindows
+        allowedWindows = params?.newSchedule == nil ? task.allowedWindows : params?.newSchedule?.allowedWindows ?? []
+        userSelectedSlot = false
         deadline = params?.deadline ?? task.deadline
         deadlineIsHard = params?.deadline != nil ? params?.deadlineIsHard == true : task.deadlineIsHard
         durationIsExplicit = task.durationIsExplicit
         let delay = params?.snoozeDuration ?? 900
         let anchor = task.windowStart.flatMap { $0 >= now ? $0 : nil } ?? BuddyAvailability.roundedUp(now)
         start = params?.newSchedule?.start ?? params?.snoozeUntil ?? anchor.addingTimeInterval(delay)
+        minimumStart = params?.newSchedule == nil ? start : nil
         if let duration = params?.durationMinutes {
             minutes = duration
             durationIsExplicit = true
@@ -251,7 +256,8 @@ struct BuddyCaptureDraft: Identifiable {
             guard let start = draft.start, let end = draft.end else { continue }
             let schedule = BuddyAvailability(store: store, tasks: tasks, from: start, excluding: draft.targetID, extra: reserved)
             if let block = schedule.conflict(start: start, end: end) {
-                let next = store.flexible ? schedule.available(from: start, minutes: draft.minutes) : nil
+                let next = store.flexible ? schedule.available(from: start, minutes: draft.minutes,
+                    allowedWindows: draft.allowedWindows, deadline: draft.deadline, deadlineIsHard: draft.deadlineIsHard) : nil
                 return Conflict(index: i, other: block, alternative: next)
             }
             reserved.append(BuddyBusyTime(title: draft.title, start: start, end: end))

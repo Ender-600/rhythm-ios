@@ -103,7 +103,7 @@ struct BuddyReviewPage: View {
 
     private var cta: String {
         if chosen.contains(where: { $0.action != nil && $0.targetID == nil }) { return "选择任务" }
-        if chosen.count == 1, let first = chosen.first, first.isMove { return "预览调整" }
+        if chosen.count == 1, let first = chosen.first, first.useSimpleMoveSheet { return "预览调整" }
         if chosen.contains(where: { $0.action != nil }) { return "确认操作 \(chosen.count) 项" }
         return "确认添加 \(chosen.count) 项"
     }
@@ -164,6 +164,13 @@ struct BuddyReviewPage: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(subtitle(item)).font(.footnote.weight(.medium)).foregroundStyle(BuddyStyle.muted)
                         Text(item.title).font(.headline).multilineTextAlignment(.leading)
+                        if let message = item.planningMessage {
+                            Text(message).font(.footnote).foregroundStyle(BuddyStyle.muted)
+                        }
+                        if let deadline = item.deadline {
+                            Text((item.deadlineIsHard ? "须完成于 " : "期望完成于 ") + BuddyStyle.stamp(deadline))
+                                .font(.footnote)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if i == 0 || drafts.count == 1 {
@@ -246,6 +253,7 @@ struct BuddyCorrectPage: View {
                 edited.title = title
                 if edited.start != start || !scheduled {
                     edited.flexible = false
+                    edited.userSelectedSlot = true
                     edited.allowedWindows = []
                 }
                 if minutes != edited.minutes { edited.durationIsExplicit = true }
