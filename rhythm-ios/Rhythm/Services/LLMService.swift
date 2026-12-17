@@ -88,10 +88,11 @@ final class LLMService {
 #endif
         do {
             let response = try await callBackend(utterance: utterance, existingTasks: existingTasks)
-            // Keep structured clock ranges and deadlines. For simple Chinese utterances the device also handles follow-up actions.
+            // Only supersede untyped legacy rules. Typed results, including a
+            // request for clarification, must survive all the way to review.
             if response.source == "backend_fallback",
-               !(response.createTasks ?? []).contains(where: { $0.deadline != nil || $0.timeKind == "window" }),
-               !(response.updateTasks ?? []).contains(where: { $0.deadline != nil || $0.timeKind == "window" }),
+               !(response.createTasks ?? []).contains(where: { $0.itemType != nil || $0.deadline != nil || $0.timeKind == "window" }),
+               !(response.updateTasks ?? []).contains(where: { $0.itemType != nil || $0.deadline != nil || $0.timeKind == "window" }),
                let parsed = BuddyLocalParser.parse(utterance) {
                 return parsed
             }
@@ -162,7 +163,7 @@ final class LLMService {
     // MARK: - Fallback Generation
     
     /// Generate fallback intents when LLM is unavailable (supports multiple)
-    private func generateFallbackIntentResult(from utterance: String) -> VoiceIntentResult {
+    func generateFallbackIntentResult(from utterance: String) -> VoiceIntentResult {
         if let parsed = BuddyLocalParser.parse(utterance) { return parsed }
         var createIntents: [CreateTaskIntent] = []
         var updateIntents: [UpdateTaskIntent] = []
@@ -183,25 +184,31 @@ final class LLMService {
                 (["skip", "not today", "跳过"], .skip),
                 (["delete", "remove", "cancel", "删除", "取消"], .delete),
                 (["snooze", "later", "remind me later", "稍后", "等会"], .snooze),
-                (["reschedule", "move to", "改到", "推迟"], .reschedule)
+                (["reschedule", "move", "改到", "推迟"], .reschedule)
             ]
             
             for (keywords, action) in updateKeywords {
-                if keywords.contains(where: { segmentLower.contains($0) }) {
+                if let command = keywords.first(where: { segmentLower == $0 || segmentLower.hasPrefix($0 + " ") }) {
+                    if action == .complete && segmentLower.contains(" by ") { continue }
+                    let rest = String(segment.dropFirst(command.count)).trimmingCharacters(in: .whitespaces)
+                    let target = action == .reschedule ? rest.components(separatedBy: " to ").first ?? rest : rest
+                    let destination = action == .reschedule ? extractScheduleWindowFallback(from: segment) : nil
                     let targetQuery = TaskTargetQuery(
-                        titleKeywords: extractKeywords(from: segment),
+                        titleKeywords: extractKeywords(from: target),
                         reference: nil,
                         timeReference: nil,
                         statusFilter: nil,
                         priorityFilter: nil,
                         isMultiple: false,
-                        rawDescription: segment
+                        rawDescription: target.isEmpty ? segment : target,
+                        itemType: ItemRecognition.type(of: target)
                     )
                     
                     let intent = UpdateTaskIntent(
                         action: action,
                         targetQuery: targetQuery,
-                        parameters: nil,
+                        parameters: destination.map { ActionParameters(snoozeDuration: nil, snoozeUntil: nil,
+                                                                     newSchedule: $0, reason: nil) },
                         rawUtterance: segment,
                         confidence: 0.4
                     )
@@ -325,6 +332,28 @@ final class LLMService {
         let lowercased = text.lowercased()
         let calendar = Calendar.current
         let now = Date()
+
+        // Preserve a concrete clock even if a day word such as "tomorrow"
+        // is also present. Never treat bare durations as appointments.
+        let pattern = #"\b(?:(?:at|to)\s+)?([0-2]?\d)(?::([0-5]\d))?\s*(am|pm)?\b"#
+        if let regex = try? NSRegularExpression(pattern: pattern) {
+            for match in regex.matches(in: lowercased, range: NSRange(lowercased.startIndex..., in: lowercased)) {
+                func part(_ i: Int) -> String {
+                    Range(match.range(at: i), in: lowercased).map { String(lowercased[$0]) } ?? ""
+                }
+                let suffix = part(3)
+                guard !suffix.isEmpty || !part(2).isEmpty || part(0).hasPrefix("at ") || part(0).hasPrefix("to "),
+                      var hour = Int(part(1)), (0...23).contains(hour) else { continue }
+                if !suffix.isEmpty {
+                    guard (1...12).contains(hour) else { continue }
+                    hour = hour % 12 + (suffix == "pm" ? 12 : 0)
+                }
+                let offset = lowercased.contains("tomorrow") ? 1 : 0
+                guard let day = calendar.date(byAdding: .day, value: offset, to: now),
+                      let start = calendar.date(bySettingHour: hour, minute: Int(part(2)) ?? 0, second: 0, of: day) else { return nil }
+                return ScheduleWindow(start: start, end: nil, label: part(0), isFlexible: false)
+            }
+        }
         
         // Simple time pattern matching
         if lowercased.contains("tonight") || lowercased.contains("this evening") {

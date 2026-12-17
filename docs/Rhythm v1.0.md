@@ -52,11 +52,14 @@ flowchart TD
     API -->|已配置模型| Model["模型返回事项类型和时间意图"]
     API -->|未配置模型| Rules["Python 规则"]
     API -->|请求失败| Local["iOS 本地解析"]
-    Rules -->|普通中文指令| Local
-    Rules -->|含截止或明确时间窗等结构化结果| Draft["本机草稿 · 核对对象和冲突"]
+    Rules -->|旧版规则缺少分类和时间约束| Local
+    Rules -->|结构化结果| Draft["本机草稿 · 分类、时间和权限"]
     Local --> Draft
     Model --> Draft
-    Draft --> Review["本机预览 · 灵活时段调用 AutoPlan"]
+    Draft --> Kind{"类型清晰且活动有起止？"}
+    Kind -->|否| Correct["用户选任务或活动，补全时段"]
+    Correct --> Kind
+    Kind -->|是| Review["本机预览 · 灵活时段调用 AutoPlan"]
     Review -->|确认并复查约束| Save["BuddyStore · 保存到 SwiftData"]
     Review --> Decision["本机反馈 · 记录方案与实际选择"]
     Save -->|改期、完成、跳过、重新打开| Decision
@@ -70,9 +73,11 @@ flowchart TD
 ```
 
 1. [RhythmApp](../rhythm-ios/Rhythm/RhythmApp.swift) 创建 SwiftData 容器与 [BuddyStore](../rhythm-ios/Rhythm/Views/Buddy/BuddyStore.swift)。[MainTabView](../rhythm-ios/Rhythm/Views/MainTabView.swift) 用同一个会话连接首页、录入、日历、专注、随记和设置。
-2. [BuddyCaptureView](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureView.swift) 通过 [LLMService](../rhythm-ios/Rhythm/Services/LLMService.swift) 发送输入文本、时区与参考时间。[Context Builder](../rhythm-ios/Rhythm/Services/ContextBuilder.swift) 对普通新建请求不附带任务。「明天下午五点前完成周报」即使匹配到已有标题，也只发送新目标本身。操作已有事项时，先筛选标题、动作和时间相关候选，最多发送 20 条摘要，包含标题、类型、权限、任务状态、优先级和起止时间。只有明确指向本机活动标题的改期或取消操作才会附带对应活动。不提供本机 ID、外部日历条目、地点、出席结果或随记。语音转写依赖系统权限和识别可用性。「先放入待安排」跳过解析。
+2. [BuddyCaptureView](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureView.swift) 通过 [LLMService](../rhythm-ios/Rhythm/Services/LLMService.swift) 发送输入文本、时区与参考时间。[Context Builder](../rhythm-ios/Rhythm/Services/ContextBuilder.swift) 对普通新建请求不附带任务。「明天下午五点前完成周报」即使匹配到已有标题，也只发送新目标本身。操作已有事项时，先筛选标题、动作和时间相关候选，最多发送 20 条摘要，包含标题、类型、权限、任务状态、优先级和起止时间。只有明确指向本机活动标题的改期或取消操作才会附带对应活动。不提供本机 ID、外部日历条目、地点、出席结果或随记。语音转写依赖系统权限和识别可用性。「先放入待安排」跳过解析，明确作为 Task 保存。
 3. [FastAPI](../rhythm-backend/app/main.py) 提供 `GET /health` 和 `POST /api/v1/parse`。[解析器](../rhythm-backend/app/llm_client.py) 调用兼容 OpenAI 的模型或走后端规则，按[响应结构](../rhythm-backend/app/models.py)返回 `create_tasks`、`update_tasks`、`confidence` 和 `source`。为兼容旧客户端，两个数组保留原名，数组元素可表示任务或活动。服务验证类型、权限、时区、参考时刻、允许窗口和时长，限制最多 20 条摘要。服务未配置模型时使用[时间规则](../rhythm-backend/app/time_intent.py)。模型响应无效时返回 502，客户端可优先采用 [BuddyLocalParser](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyLocalParser.swift)。
 4. [BuddyCaptureDraft](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureDraft.swift) 保存可编辑副本。指代不清时请用户选对象，提交前复查目标状态、时段、截止、时长及同批任务冲突。核对页展示期限，在修正页可以设置、取消或切换硬截止。删除逐项确认，开始和继续走专注页。模型输出没有直接写入日历的权限。[录入排程](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCapturePlanning.swift) 先按允许范围和已授权偏好生成预览，确认时重新计算。若时段或采纳依据变化，需再次核对。没有可用空档时，新任务可留待安排，改期保留原安排。
+
+[录入核对页](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCapturePages.swift)显示事项类型和移动权限。可逐项更正，类型不清或活动缺时间时要先补齐。活动没有空档时保留草稿，不能落入任务收件箱。明确指向活动的改期先核对原事项、权限与冲突，再由用户确认。取消活动的指令打开活动详情，不自动删除记录。旧版 Quick Add 仅处理明确的任务。
 
 [日历](../rhythm-ios/Rhythm/Views/Buddy/Calendar/BuddyCalendarView.swift)区分本机任务、本机活动和只读 Apple 日程。[新建日程](../rhythm-ios/Rhythm/Views/Buddy/Calendar/BuddyCalendarSheets.swift)创建活动，用户可标记面试、重要程度及改期权限。活动详情可确认参加、取消和恢复。已取消的活动保留恢复入口，不挤占时间列。确认参加或取消后，先恢复才可改时间。
 
@@ -240,7 +245,7 @@ flowchart TD
 
 **解析契约。** FastAPI 与 iOS 创建和改期结果共同支持可选的 `allowed_windows`、`duration_minutes` 和 `time_kind`，由 iOS 本地解析器生成同义字段。精确预约才用起止差表示时长。旧响应语义不明时保留原草稿让用户核对，不能从 `is_flexible` 推导出自动改期授权。
 
-本机与服务端的中文规则均区分「明天下午五点前完成周报」和「完成周报」。前者创建带期望时间的草稿，加入「必须」等限制后才变为硬截止。没有其他开始时间时放入待安排。后者需要选定原任务并确认完成。`backend_fallback` 已返回明确的时间窗或期限时，保留服务端结构。
+本机与服务端的中文规则均区分「明天下午五点前完成周报」和「完成周报」。前者创建带期望时间的草稿，加入「必须」等限制后才变为硬截止。没有其他开始时间时放入待安排。后者需要选定原任务并确认完成。`backend_fallback` 已返回类型、明确时间窗或期限时，保留服务端结构。离线或旧响应缺少类型时由[本机规则](../rhythm-ios/Rhythm/Views/Buddy/Capture/ItemRecognition.swift)按分句识别。见[分类与改期测试](../rhythm-ios/RhythmTests/ItemCaptureTests.swift)。
 
 ### 6.2 重新走一遍「今晚看书」
 

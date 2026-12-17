@@ -47,10 +47,12 @@ enum BuddyLocalParser {
                 title = title.replacingOccurrences(of: "^(完成|做完)", with: "", options: .regularExpression)
             }
             if let action = takeAction(&title, isAbsolute: date.start != nil) {
-                let key = stripPrefix(title)
+                let label = ItemRecognition.splitLabel(stripPrefix(title))
+                let key = label.title
                 let target = TaskTargetQuery(
                     titleKeywords: key.isEmpty ? nil : [key], reference: nil, timeReference: nil,
-                    statusFilter: nil, priorityFilter: nil, isMultiple: false, rawDescription: key.isEmpty ? part : key
+                    statusFilter: nil, priorityFilter: nil, isMultiple: false, rawDescription: key.isEmpty ? part : key,
+                    itemType: label.type ?? ItemRecognition.type(of: key)
                 )
                 let params = ActionParameters(
                     snoozeDuration: action == .snooze ? minutes.map { Double($0) * 60 } : nil,
@@ -100,7 +102,7 @@ enum BuddyLocalParser {
 
     private static func takeAction(_ text: inout String, isAbsolute: Bool) -> TaskAction? {
         let actions: [(String, TaskAction)] = [
-            ("往后推|向后推|往后挪|推迟到?|延后|延迟|改到|移到|改成", isAbsolute ? .reschedule : .snooze),
+            ("往后推|向后推|往后挪|推迟到?|延后|延迟|(?<!可)(?<!可以)(?<!允许)(?<!不要)(?<!不能)改期到?|改到|移到|改成", isAbsolute ? .reschedule : .snooze),
             ("^(?:暂停|停止)", .pause), ("^(?:继续|恢复)", .resume),
             ("^(?:完成|做完)|(?:已完成|完成了|做完了)$", .complete), ("^开始", .start),
             ("^跳过", .skip), ("^(?:删除|取消)", .delete)

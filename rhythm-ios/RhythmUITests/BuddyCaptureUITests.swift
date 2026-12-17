@@ -94,4 +94,40 @@ final class BuddyCaptureUITests: XCTestCase {
         tap("capture.back", in: app)
         XCTAssertTrue(app.buttons["capture.preview"].waitForExistence(timeout: 8))
     }
+
+    @MainActor
+    func testEventAndFixedTaskCanBeReviewedSeparately() {
+        let app = openCapture()
+        write("Interview tomorrow at 3pm and Write report tomorrow at 5pm", in: app)
+        tap("capture.preview", in: app)
+        let interview = app.buttons["capture.item.0"]
+        XCTAssertTrue(interview.waitForExistence(timeout: 8))
+        XCTAssertTrue(interview.label.contains("活动"))
+        XCTAssertTrue(interview.label.contains("固定时间"))
+        XCTAssertTrue(app.buttons["capture.item.1"].label.contains("任务"))
+        tap("capture.item.0", in: app)
+        tap("capture.type.task", in: app)
+        tap("capture.edit.done", in: app)
+        XCTAssertTrue(interview.waitForExistence(timeout: 8))
+        XCTAssertTrue(interview.label.contains("任务"))
+        tap("capture.confirm", in: app)
+        XCTAssertTrue(app.buttons["calendar.add"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testAmbiguousCaptureRequiresUserChoiceAndAnEventNeedsTime() {
+        let app = openCapture()
+        write("Alex", in: app)
+        tap("capture.preview", in: app)
+        tap("capture.confirm", in: app)
+        let done = app.buttons["capture.edit.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 8))
+        XCTAssertFalse(done.isEnabled)
+        tap("capture.type.event", in: app)
+        XCTAssertFalse(done.isEnabled)
+        tap("capture.event.schedule", in: app)
+        XCTAssertTrue(done.isEnabled)
+        tap("capture.edit.done", in: app)
+        XCTAssertTrue(button(containing: "活动", in: app).waitForExistence(timeout: 8))
+    }
 }

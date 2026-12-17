@@ -95,14 +95,20 @@ struct BuddyReviewPage: View {
 
     private var prompt: String {
         if chosen.isEmpty { return "想保留哪几件事？" }
-        if chosen.contains(where: { $0.action != nil && $0.targetID == nil }) { return "选一下要调整的任务吧。" }
+        if chosen.contains(where: { $0.action != nil && $0.targetID == nil }) { return "选一下要调整的事项吧。" }
+        if chosen.contains(where: \.opensEvent) { return "去活动详情核对，可以在那里确认取消。" }
+        if chosen.contains(where: \.needsConfirmation) { return "点开标记的事项，确认是任务还是活动。" }
+        if chosen.contains(where: { $0.itemType == .event && $0.needsNewSlot }) { return "活动需要具体时间，请补充后再添加。" }
         if chosen.contains(where: { $0.action == .delete }) { return "确认一下要移除的任务。" }
         if chosen.allSatisfy({ $0.action == nil && $0.start == nil }) { return "先放到待安排，好吗？" }
         return chosen.count == 2 ? "这两件事，安排在这里好吗？" : "这样安排可以吗？"
     }
 
     private var cta: String {
-        if chosen.contains(where: { $0.action != nil && $0.targetID == nil }) { return "选择任务" }
+        if chosen.contains(where: \.needsConfirmation) { return "核对事项类型" }
+        if chosen.contains(where: { $0.action != nil && $0.targetID == nil }) { return "选择事项" }
+        if chosen.contains(where: \.opensEvent) { return "查看活动详情" }
+        if chosen.contains(where: { $0.itemType == .event && $0.needsNewSlot }) { return "选择活动时间" }
         if chosen.count == 1, let first = chosen.first, first.useSimpleMoveSheet { return "预览调整" }
         if chosen.contains(where: { $0.action != nil }) { return "确认操作 \(chosen.count) 项" }
         return "确认添加 \(chosen.count) 项"
@@ -145,12 +151,12 @@ struct BuddyReviewPage: View {
     }
 
     private func subtitle(_ draft: BuddyCaptureDraft) -> String {
-        if draft.action != nil && draft.targetID == nil { return "请选择要\(draft.verb)的任务" }
+        if draft.action != nil && draft.targetID == nil { return "请选择要调整的事项" }
         let prefix = draft.action != nil ? draft.verb + "  " : ""
         if let start = draft.start, let end = draft.end {
             return prefix + BuddyTaskDate.day(start) + "  " + BuddyTaskDate.range(start, end, withDay: false)
         }
-        return prefix + "待安排"
+        return prefix + (draft.itemType == .event ? "需选择活动时间" : "待安排")
     }
 
     private func row(_ i: Int) -> some View {
@@ -162,6 +168,12 @@ struct BuddyReviewPage: View {
                         .frame(width: 43, height: 43)
                         .buddyCard(i.isMultiple(of: 2) ? BuddyStyle.paper : BuddyStyle.lemon, radius: 15)
                     VStack(alignment: .leading, spacing: 6) {
+                        if item.action == nil || item.targetID != nil {
+                            Text(item.needsConfirmation ? "待核对 · 可能是\(item.itemType.label)" :
+                                    "\(item.itemType.label) · \(item.movePolicy.label)" + (item.isInterview ? " · 面试" : ""))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(item.needsConfirmation ? BuddyStyle.hot : BuddyStyle.muted)
+                        }
                         Text(subtitle(item)).font(.footnote.weight(.medium)).foregroundStyle(BuddyStyle.muted)
                         Text(item.title).font(.headline).multilineTextAlignment(.leading)
                         if let deadline = item.deadline {
@@ -171,10 +183,6 @@ struct BuddyReviewPage: View {
                         if item.estimatedFromHistory { Text("同系列估时 \(item.minutes) 分钟").font(.footnote) }
                         if let message = item.planningMessage {
                             Text(message).font(.footnote).foregroundStyle(BuddyStyle.muted)
-                        }
-                        if let deadline = item.deadline {
-                            Text((item.deadlineIsHard ? "须完成于 " : "期望完成于 ") + BuddyStyle.stamp(deadline))
-                                .font(.footnote)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -186,7 +194,7 @@ struct BuddyReviewPage: View {
                 .opacity(item.enabled ? 1 : 0.48)
                 .contentShape(Rectangle())
             }
-            .accessibilityHint(item.action == nil ? "可修改这项安排" : "可重新选择任务")
+            .accessibilityHint(item.action == nil ? "可修改这项安排" : "可重新选择事项")
             .accessibilityIdentifier("capture.item.\(i)")
             if drafts.count > 1 {
                 Toggle("保留\(item.title)", isOn: $drafts[i].enabled)
@@ -214,19 +222,27 @@ struct BuddyCorrectPage: View {
         self.done = done
         _edited = State(initialValue: item)
         _start = State(initialValue: item.start ?? BuddyAvailability.roundedUp(.now))
-        _scheduled = State(initialValue: item.start != nil || item.isMove)
+        _scheduled = State(initialValue: item.start != nil || (item.isMove && item.itemType == .task))
         _duration = State(initialValue: String(item.minutes))
     }
 
     var body: some View {
         BuddyTaskBody {
             BuddyTaskHeading(title: "核对这件事", detail: "只修改这一项，其他安排不变。")
-            field("任务名称") {
-                TextField("任务名称", text: $edited.title)
+            field("事项名称") {
+                TextField("事项名称", text: $edited.title)
                     .autocorrectionDisabled()
                     .disabled(edited.action != nil).accessibilityIdentifier("capture.edit.title")
             }
-            if !edited.isMove {
+            if edited.action == nil {
+                typePicker
+                if !edited.needsConfirmation && (scheduled || edited.itemType == .event) { policyPicker }
+            }
+            if edited.itemType == .event && !scheduled {
+                Button("为活动选择时间") { scheduled = true }
+                    .frame(maxWidth: .infinity, minHeight: 44).buddyPaper()
+                    .accessibilityIdentifier("capture.event.schedule")
+            } else if edited.itemType == .task && !edited.isMove {
                 Toggle("安排时间", isOn: $scheduled).tint(BuddyStyle.ink).padding(.horizontal, 10)
             }
             if scheduled {
@@ -240,7 +256,7 @@ struct BuddyCorrectPage: View {
                     length
                 }
             } else { length }
-            if edited.action == nil || edited.isMove {
+            if edited.itemType == .task && (edited.action == nil || edited.isMove) {
                 Toggle("设置完成期限", isOn: Binding(
                     get: { edited.deadline != nil },
                     set: { enabled in
@@ -255,7 +271,9 @@ struct BuddyCorrectPage: View {
                 }
             }
             if edited.action == nil {
-                if store.feedback.historyEnabled { BuddySeriesPicker(selection: $edited.seriesID) }
+                if store.feedback.historyEnabled && edited.itemType == .task {
+                    BuddySeriesPicker(selection: $edited.seriesID)
+                }
                 Toggle("标记为面试", isOn: $edited.isInterview).tint(BuddyStyle.ink).padding(.horizontal, 10)
             }
             Text("原话").font(.subheadline.weight(.semibold)).foregroundStyle(BuddyStyle.muted)
@@ -267,8 +285,16 @@ struct BuddyCorrectPage: View {
         BuddyTaskActions {
             BuddyPrimary("返回确认", icon: "checkmark") {
                 let title = edited.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !edited.needsConfirmation else {
+                    warning = "请选择任务或活动。"
+                    return
+                }
+                guard scheduled || edited.itemType == .task else {
+                    warning = "请先为活动选择开始时间。"
+                    return
+                }
                 guard !title.isEmpty, let minutes = Int(duration), (1...1440).contains(minutes) else {
-                    warning = "请输入任务名称和 1 到 1440 分钟的时长。"
+                    warning = "请输入事项名称和 1 到 1440 分钟的时长。"
                     return
                 }
                 edited.title = title
@@ -280,12 +306,52 @@ struct BuddyCorrectPage: View {
                 if minutes != edited.minutes { edited.durationIsExplicit = true }
                 edited.planningMessage = nil
                 edited.start = scheduled ? start : nil
+                if !scheduled { edited.movePolicy = .proposeOnly }
                 edited.minutes = minutes
                 edited.enabled = true
                 done(edited)
             }.accessibilityIdentifier("capture.edit.done")
+                .disabled(edited.needsConfirmation || (edited.itemType == .event && !scheduled))
             BuddySecondary("取消", action: cancel)
         }
+    }
+
+    private var typePicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(edited.needsConfirmation ? "请确认事项类型" : "事项类型").font(.footnote).foregroundStyle(BuddyStyle.muted)
+            HStack(spacing: 8) {
+                ForEach(ItemType.allCases, id: \.self) { type in
+                    let selected = !edited.needsConfirmation && edited.itemType == type
+                    Button {
+                        let resetEstimate = edited.estimatedFromHistory && type == .event && duration == String(edited.minutes)
+                        edited.selectType(type)
+                        if resetEstimate { duration = String(edited.minutes) }
+                        warning = nil
+                    } label: {
+                        Label(type.label, systemImage: type == .event ? "calendar" : "checklist")
+                            .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+                            .foregroundStyle(selected ? Color.white : BuddyStyle.ink)
+                            .background(selected ? BuddyStyle.ink : Color.white, in: Capsule())
+                    }
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("capture.type.\(type.rawValue)")
+                }
+            }
+        }
+    }
+
+    private var policyPicker: some View {
+        HStack {
+            Text("改期权限").font(.subheadline)
+            Spacer()
+            Picker("改期权限", selection: $edited.movePolicy) {
+                ForEach(MovePolicy.allCases.filter { $0 != .automatic || edited.itemType == .task }, id: \.self) { policy in
+                    Text(policy.label).tag(policy)
+                }
+            }
+            .pickerStyle(.menu).tint(BuddyStyle.ink).accessibilityIdentifier("capture.movePolicy")
+        }
+        .padding(.horizontal, 16).padding(.vertical, 6).buddyCard()
     }
 
     private var length: some View {
@@ -326,7 +392,7 @@ struct BuddyChoosePage: View {
                             Image(systemName: draft.symbol).frame(width: 38, height: 38)
                                 .buddyCard(BuddyStyle.lemon, radius: 14)
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(item.title).font(.callout.weight(.semibold))
+                                Text("\(item.itemType.label) · \(item.title)").font(.callout.weight(.semibold))
                                 Text(BuddyTaskDate.summary(item)).font(.footnote).foregroundStyle(BuddyStyle.muted)
                             }
                             .multilineTextAlignment(.leading)
@@ -338,7 +404,7 @@ struct BuddyChoosePage: View {
                     if item.id != choices.last?.id { Divider() }
                 }
                 if choices.isEmpty {
-                    Text("暂时没有可以\(draft.verb)的任务。").padding(.vertical, 24)
+                    Text("暂时没有符合条件的事项。").padding(.vertical, 24)
                 }
             }
             .padding(.horizontal, 16).buddyPaper()

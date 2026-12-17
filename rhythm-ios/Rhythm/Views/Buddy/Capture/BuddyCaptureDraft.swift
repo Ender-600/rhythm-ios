@@ -8,6 +8,9 @@ struct BuddyCaptureDraft: Identifiable {
     var title: String
     var start: Date?
     var minutes: Int
+    var itemType: ItemType = .task
+    var movePolicy: MovePolicy = .proposeOnly
+    var needsConfirmation = false
     var priority: TaskPriority = .normal
     var flexible = false
     var note: String?
@@ -39,6 +42,8 @@ struct BuddyCaptureDraft: Identifiable {
         let minutes: Int?
         let confirmed: Bool
         let source: ScheduleSource
+        let type: ItemType
+        let policy: MovePolicy
 
         init(_ task: RhythmTask) {
             windows = task.allowedWindows
@@ -48,12 +53,15 @@ struct BuddyCaptureDraft: Identifiable {
             minutes = task.estimatedMinutes
             confirmed = task.buddyConfirmed
             source = task.scheduleSource
+            type = task.itemType
+            policy = task.movePolicy
         }
     }
 
     var action: TaskAction? { intent?.action }
     var isMove: Bool { action == .reschedule || action == .snooze }
     var opensFocus: Bool { action == .start || action == .resume }
+    var opensEvent: Bool { itemType == .event && action == .delete }
     var end: Date? { start?.addingTimeInterval(Double(minutes) * 60) }
 
     var verb: String {
@@ -63,7 +71,7 @@ struct BuddyCaptureDraft: Identifiable {
         case .resume: "继续"
         case .complete: "完成"
         case .skip: "跳过"
-        case .delete: "删除"
+        case .delete: opensEvent ? "查看活动" : "删除"
         case .snooze: "推迟"
         case .reschedule: "改期"
         case nil: "添加"
@@ -78,12 +86,16 @@ struct BuddyCaptureDraft: Identifiable {
         case .skip: "forward.end"
         case .delete: "trash"
         case .snooze, .reschedule: "clock.arrow.circlepath"
-        case nil: title.contains("邮件") ? "bell" : (title.contains("读") ? "book" : "calendar")
+        case nil: itemType == .event ? "calendar" : "checklist"
         }
     }
 
     init(create: CreateTaskIntent) {
         title = create.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        itemType = create.itemType
+        movePolicy = create.movePolicy == .automatic ? .proposeOnly : create.movePolicy
+        needsConfirmation = create.needsConfirmation
+        isInterview = create.isInterview
         start = create.scheduleWindow?.start
         allowedWindows = create.scheduleWindow?.allowedWindows ?? []
         durationIsExplicit = create.explicitDuration ?? (create.durationMinutes != nil || create.scheduleWindow?.end != nil)
@@ -96,28 +108,56 @@ struct BuddyCaptureDraft: Identifiable {
         priority = create.priority
         flexible = create.scheduleWindow?.isFlexible == true
         note = create.note
-        deadline = create.deadline
-        deadlineIsHard = create.deadlineIsHard
+        deadline = itemType == .task ? create.deadline : nil
+        deadlineIsHard = itemType == .task && create.deadlineIsHard
     }
 
     init(update: UpdateTaskIntent) {
         intent = update
+        itemType = update.targetQuery.itemType ?? .task
         title = update.targetQuery.rawDescription
         minutes = AppConfig.autoPlanDefaultEstimatedMinutes
     }
 
+    mutating func selectType(_ type: ItemType) {
+        guard action == nil else { return }
+        needsConfirmation = false
+        guard type != itemType else { return }
+        itemType = type
+        if type == .event {
+            seriesID = nil
+            if estimatedFromHistory { minutes = originalMinutes ?? AppConfig.autoPlanDefaultEstimatedMinutes }
+            estimatedFromHistory = false
+            deadline = nil
+            deadlineIsHard = false
+            isInterview = ItemRecognition.isInterview(title)
+            movePolicy = .fixed
+        } else {
+            isInterview = false
+            movePolicy = start != nil && !flexible ? .fixed : .proposeOnly
+        }
+    }
+
     func canTarget(_ task: RhythmTask) -> Bool {
-        guard let intent, task.status != .done, !task.buddyCalendarEntry else { return false }
+        guard let intent, task.isActiveItem else { return false }
+        if let requested = intent.targetQuery.itemType, requested != task.itemType { return false }
+        if let when = intent.targetQuery.timeReference, !Self.matches(when, start: task.windowStart) { return false }
+        if task.itemType == .event {
+            // A vague “push it back” must not move appointments. Cancellation opens
+            // the dedicated event detail and never uses the task deletion flow.
+            guard intent.targetQuery.itemType == .event || matchesTitle(task) else { return false }
+            if intent.action == .delete { return true }
+            return isMove && !task.buddyAllDay && task.isValidEventSlot
+        }
         if let status = intent.targetQuery.statusFilter, task.status != status { return false }
         if let priority = intent.targetQuery.priorityFilter, task.priority != priority { return false }
-        if let when = intent.targetQuery.timeReference, !Self.matches(when, start: task.windowStart) { return false }
         switch intent.action {
         case .pause: return task.status == .inProgress && task.pausedAt == nil
         case .resume: return task.status == .inProgress && task.pausedAt != nil
         case .start: return task.status == .notStarted
         case .snooze, .reschedule:
             if intent.action == .snooze && task.windowStart == nil { return false }
-            return task.scheduleSource != .manual && task.status != .inProgress && !task.buddyAllDay
+            return task.movePolicy != .fixed && task.status != .inProgress && !task.buddyAllDay
         default: return true
         }
     }
@@ -158,6 +198,9 @@ struct BuddyCaptureDraft: Identifiable {
     mutating func target(_ task: RhythmTask, now: Date = Date()) {
         guard let intent, canTarget(task) else { return }
         targetID = task.id
+        itemType = task.itemType
+        movePolicy = task.movePolicy
+        isInterview = task.isInterview
         previousStart = task.windowStart
         previousEnd = task.windowEnd
         previousStatus = task.status
@@ -169,12 +212,15 @@ struct BuddyCaptureDraft: Identifiable {
         let params = intent.parameters
         allowedWindows = params?.newSchedule == nil ? task.allowedWindows : params?.newSchedule?.allowedWindows ?? []
         userSelectedSlot = false
-        deadline = params?.deadline ?? task.deadline
-        deadlineIsHard = params?.deadline != nil ? params?.deadlineIsHard == true : task.deadlineIsHard
+        deadline = itemType == .task ? (params?.deadline ?? task.deadline) : nil
+        deadlineIsHard = itemType == .task && (params?.deadline != nil ? params?.deadlineIsHard == true : task.deadlineIsHard)
         durationIsExplicit = task.durationIsExplicit
         let delay = params?.snoozeDuration ?? 900
         let anchor = task.windowStart.flatMap { $0 >= now ? $0 : nil } ?? BuddyAvailability.roundedUp(now)
         start = params?.newSchedule?.start ?? params?.snoozeUntil ?? anchor.addingTimeInterval(delay)
+        if itemType == .event, params?.newSchedule?.start == nil, params?.snoozeUntil == nil, params?.snoozeDuration == nil {
+            start = nil
+        }
         minimumStart = params?.newSchedule == nil ? start : nil
         if let duration = params?.durationMinutes {
             minutes = duration
@@ -209,19 +255,17 @@ struct BuddyCaptureDraft: Identifiable {
     func makeTask(transcript: String, seconds: TimeInterval?) -> RhythmTask {
         let task = RhythmTask(title: title, utteranceText: transcript, windowStart: start, windowEnd: end, priority: priority)
         task.id = newTaskID
-        task.seriesID = seriesID
+        task.seriesID = itemType == .task ? seriesID : nil
         task.estimatedMinutes = start == nil && estimatedFromHistory ? originalMinutes : minutes
-        task.deadline = deadline
+        task.deadline = itemType == .task ? deadline : nil
         task.allowedWindows = allowedWindows
-        task.deadlineIsHard = deadlineIsHard
+        task.deadlineIsHard = itemType == .task && deadlineIsHard
         task.durationIsExplicit = durationIsExplicit
         task.isInterview = isInterview
         task.notes = note
-        task.buddyInbox = start == nil
-        if start != nil {
-            task.scheduleSource = flexible ? .auto : .manual
-            task.buddyConfirmed = flexible
-        }
+        task.buddyInbox = itemType == .task && start == nil
+        task.itemType = itemType
+        task.movePolicy = task.buddyInbox ? .proposeOnly : movePolicy
         let record = Utterance(rawText: transcript, durationSeconds: seconds)
         record.markParsed()
         task.utterance = record
@@ -229,14 +273,14 @@ struct BuddyCaptureDraft: Identifiable {
     }
 
     func apply(to task: RhythmTask) {
-        guard let action else { return }
+        guard let action, stillTargets(task), !opensEvent else { return }
         switch action {
         case .complete: task.complete()
         case .pause: task.pause()
         case .skip: task.skip()
         case .snooze, .reschedule:
-            guard let start, let end else { return }
-            if action == .snooze {
+            guard !needsNewSlot, let start, let end else { return }
+            if action == .snooze && itemType == .task {
                 task.snooze(to: start, newEnd: end, reason: intent?.parameters?.reason)
             } else {
                 let change = TaskScheduleChange(changeType: .rescheduled, previousWindowStart: task.windowStart,
@@ -251,15 +295,15 @@ struct BuddyCaptureDraft: Identifiable {
             task.deadlineIsHard = deadlineIsHard
             task.durationIsExplicit = durationIsExplicit
             task.estimatedMinutes = minutes
-            task.scheduleSource = .auto
-            task.buddyConfirmed = true
             task.buddyInbox = false
+            task.movePolicy = movePolicy
         case .delete, .start, .resume: return // Removal and focus use the same flows as the task screen.
         }
         task.markDirty()
     }
 
     @MainActor func recordUpdate(to task: RhythmTask, in log: EventLogService) {
+        guard task.itemType == .task else { return }
         switch action {
         case .complete: log.logTaskCompleted(task)
         case .pause: log.logTaskPaused(task)

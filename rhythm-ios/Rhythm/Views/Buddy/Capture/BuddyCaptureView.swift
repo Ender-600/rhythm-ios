@@ -320,7 +320,9 @@ struct BuddyCaptureView: View {
         step = .parsing
         operation?.cancel()
         let sentence = cleaned
-        let context = tasks.filter { $0.status != .done && !$0.buddyCalendarEntry }
+        // ContextBuilder only sends relevant summaries. All target resolution
+        // and write permissions are checked again on device.
+        let context = tasks.filter(\.isActiveItem)
         operation = Task {
             let result = await LLMService().parseIntents(from: sentence, existingTasks: context)
             guard !Task.isCancelled else { return }
@@ -352,6 +354,8 @@ struct BuddyCaptureView: View {
         let item = RhythmTask(title: cleaned, utteranceText: cleaned)
         item.durationIsExplicit = false
         item.buddyInbox = true
+        item.itemType = .task
+        item.movePolicy = .proposeOnly
         guard store.save([item], created: true) else { return }
         store.captureDraft = ""
         store.push(.inbox)
@@ -362,7 +366,7 @@ struct BuddyCaptureView: View {
         guard case .review = step, !busy, !selected.isEmpty else { return }
         let targetIDs = selected.compactMap(\.targetID)
         guard Set(targetIDs).count == targetIDs.count else {
-            store.toast("同一项任务有多个操作，请先选择一个")
+            store.toast("同一事项有多个操作，请先选择一个")
             return
         }
         var targets: [UUID: RhythmTask] = [:]
@@ -374,10 +378,19 @@ struct BuddyCaptureView: View {
                     return
                 }
                 targets[id] = target
-            } else if draft.title.isEmpty {
+            } else if draft.title.isEmpty || draft.needsConfirmation {
                 step = .edit(i)
                 return
             }
+        }
+        if let event = selected.first(where: \.opensEvent) {
+            guard selected.count == 1, let id = event.targetID, let target = targets[id] else {
+                store.toast("请单独选择这项活动，在详情页确认操作。")
+                return
+            }
+            store.captureDraft = ""
+            store.showEvent(target)
+            return
         }
         if selected.contains(where: { $0.action == .delete }) {
             guard selected.count == 1 else { store.toast("删除需要逐项确认，请仅勾选要删除的一项"); return }
@@ -398,7 +411,7 @@ struct BuddyCaptureView: View {
                 return
             }
             guard !refreshed.needsNewSlot else {
-                store.toast("请另选时间，或保留原安排。")
+                store.toast(refreshed.itemType == .event ? "请为活动选择具体时间。" : "请另选时间，或保留原安排。")
                 step = .edit(i)
                 return
             }
@@ -428,13 +441,13 @@ struct BuddyCaptureView: View {
         }
         store.clearMessage()
         guard changed.isEmpty || store.save(changed) else { return }
-        for draft in drafts where !draft.enabled {
+        for draft in drafts where !draft.enabled && draft.itemType == .task {
             store.feedback.respond(id: draft.id, taskID: draft.targetID ?? draft.newTaskID, accepted: false, appliedStart: nil)
         }
         for (draft, task) in zip(edits, changed) {
             draft.recordUpdate(to: task, in: store.eventLogService)
             store.memory.recordUse(draft.preferenceIDs, at: .now)
-            if (draft.isMove || draft.action == nil) && draft.start != nil {
+            if task.itemType == .task && (draft.isMove || draft.action == nil) && draft.start != nil {
                 draft.recordPreview(in: store.feedback)
                 store.feedback.respond(id: draft.id, taskID: task.id, accepted: true,
                                        appliedStart: task.windowStart, appliedMinutes: draft.minutes)

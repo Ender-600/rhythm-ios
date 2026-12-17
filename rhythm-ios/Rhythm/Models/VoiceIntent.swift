@@ -13,7 +13,7 @@ import Foundation
 /// Represents all parsed intents from user's voice input
 /// A single utterance can contain multiple intents
 struct VoiceIntentResult: Codable {
-    /// Tasks to create
+    /// Tasks and events to create. The wire keys are kept for compatibility.
     let createIntents: [CreateTaskIntent]
     
     /// Tasks to update
@@ -82,7 +82,7 @@ enum VoiceIntent: Codable {
 
 // MARK: - Create Task Intent
 
-/// Intent to create a new task
+/// One proposed task or event. Parser output never grants automatic movement.
 struct CreateTaskIntent: Codable {
     /// Task title (required)
     let title: String
@@ -109,10 +109,41 @@ struct CreateTaskIntent: Codable {
     var durationMinutes: Int? = nil
     var deadlineIsHard = false
     var explicitDuration: Bool? = nil
+    let itemType: ItemType
+    let movePolicy: MovePolicy
+    let needsConfirmation: Bool
+    let isInterview: Bool
+
+    init(title: String, scheduleWindow: ScheduleWindow?, deadline: Date?, priority: TaskPriority,
+         note: String?, rawUtterance: String, confidence: Double, durationMinutes: Int? = nil,
+         deadlineIsHard: Bool = false, explicitDuration: Bool? = nil, itemType: ItemType? = nil,
+         movePolicy: MovePolicy? = nil, needsConfirmation: Bool? = nil, isInterview: Bool? = nil) {
+        let label = ItemRecognition.splitLabel(title)
+        self.title = label.title
+        self.scheduleWindow = scheduleWindow
+        self.deadline = deadline
+        self.priority = priority
+        self.note = note
+        self.rawUtterance = rawUtterance
+        self.confidence = confidence
+        self.durationMinutes = durationMinutes
+        self.deadlineIsHard = deadlineIsHard
+        self.explicitDuration = explicitDuration
+
+        let detected = itemType ?? label.type ?? ItemRecognition.type(of: title)
+        let kind = detected ?? .task
+        self.itemType = kind
+        let fallback = ItemRecognition.policy(for: kind, title: title, window: scheduleWindow)
+        self.movePolicy = movePolicy == .automatic ? fallback : (movePolicy ?? fallback)
+        let eventNeedsTime = kind == .event && (scheduleWindow?.start == nil || scheduleWindow?.isFlexible == true)
+        self.needsConfirmation = detected == nil || needsConfirmation == true || eventNeedsTime ||
+            movePolicy == .automatic || (kind == .task && isInterview == true)
+        self.isInterview = kind == .event && (isInterview ?? ItemRecognition.isInterview(title))
+    }
     
     /// Whether the intent has minimum required info
     var isValid: Bool {
-        !title.isEmpty && (scheduleWindow != nil || deadline != nil)
+        !needsConfirmation && !title.isEmpty && (itemType == .event ? scheduleWindow?.start != nil : scheduleWindow != nil || deadline != nil)
     }
     
     /// Whether only title was extracted (minimal info)
@@ -233,6 +264,8 @@ struct TaskTargetQuery: Codable {
     
     /// Original text describing the target
     let rawDescription: String
+    /// Filter the target without changing the saved item's type or policy.
+    var itemType: ItemType? = nil
 }
 
 /// Additional parameters for certain actions
@@ -295,6 +328,10 @@ struct WireWindow: Codable {
 
 struct LLMCreateTaskData: Codable {
     let title: String
+    var itemType: ItemType?
+    var movePolicy: MovePolicy?
+    var needsConfirmation: Bool?
+    var isInterview: Bool?
     let scheduleDescription: String?
     let scheduleStart: String? // ISO8601 date string
     let scheduleEnd: String?
@@ -309,6 +346,10 @@ struct LLMCreateTaskData: Codable {
     
     enum CodingKeys: String, CodingKey {
         case title
+        case itemType = "item_type"
+        case movePolicy = "move_policy"
+        case needsConfirmation = "needs_confirmation"
+        case isInterview = "is_interview"
         case scheduleDescription = "schedule_description"
         case scheduleStart = "schedule_start"
         case scheduleEnd = "schedule_end"
@@ -325,6 +366,7 @@ struct LLMCreateTaskData: Codable {
 
 struct LLMUpdateTaskData: Codable {
     let action: String // TaskAction raw value
+    var itemType: ItemType?
     let targetDescription: String
     let titleKeywords: [String]?
     let timeReference: String?
@@ -344,6 +386,7 @@ struct LLMUpdateTaskData: Codable {
     
     enum CodingKeys: String, CodingKey {
         case action
+        case itemType = "item_type"
         case targetDescription = "target_description"
         case titleKeywords = "title_keywords"
         case timeReference = "time_reference"
@@ -429,7 +472,9 @@ extension LLMIntentResponse {
                     confidence: confidence,
                     durationMinutes: data.durationMinutes.flatMap { (1...1440).contains($0) ? $0 : nil },
                     deadlineIsHard: data.deadlineIsHard ?? false,
-                    explicitDuration: data.durationMinutes != nil || scheduleWindow?.end != nil
+                    explicitDuration: data.durationMinutes != nil || scheduleWindow?.end != nil,
+                    itemType: data.itemType, movePolicy: data.movePolicy,
+                    needsConfirmation: data.needsConfirmation, isInterview: data.isInterview
                 )
                 createIntents.append(intent)
             }
@@ -443,6 +488,7 @@ extension LLMIntentResponse {
                 
                 // Parse target query
                 let statusFilter = data.statusFilter.flatMap { TaskStatus(rawValue: $0) }
+                let label = ItemRecognition.splitLabel(data.targetDescription)
                 let targetQuery = TaskTargetQuery(
                     titleKeywords: data.titleKeywords,
                     reference: nil,
@@ -450,7 +496,8 @@ extension LLMIntentResponse {
                     statusFilter: statusFilter,
                     priorityFilter: nil,
                     isMultiple: data.isMultiple ?? false,
-                    rawDescription: data.targetDescription
+                    rawDescription: label.title,
+                    itemType: data.itemType ?? label.type ?? ItemRecognition.type(of: label.title)
                 )
                 
                 // Parse action parameters

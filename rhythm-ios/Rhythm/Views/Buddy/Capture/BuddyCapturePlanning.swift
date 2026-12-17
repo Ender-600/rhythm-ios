@@ -5,7 +5,7 @@ extension BuddyCaptureDraft {
     @MainActor mutating func plan(in store: BuddyStore, tasks: [RhythmTask], now: Date) {
         guard enabled, action == nil || (isMove && targetID != nil) else { return }
         planningMessage = nil
-        if action == nil {
+        if action == nil && itemType == .task {
             if originalMinutes == nil { originalMinutes = minutes }
             let learned = durationIsExplicit ? nil : store.feedback.estimate(seriesID: seriesID)
             estimatedFromHistory = learned != nil
@@ -21,7 +21,9 @@ extension BuddyCaptureDraft {
             start = store.flexible ? suggested.windowStart : nil
             if start == nil {
                 planningMessage = store.flexible ? "指定时段没有完整空档" : "灵活排程已关闭"
-                planningMessage = (planningMessage ?? "") + (isMove ? "，保留原安排，请另选时间。" : "，可先放入待安排。")
+                let remedy = isMove ? "，保留原安排，请另选时间。" :
+                    (itemType == .event ? "，请为活动选择其他时间。" : "，可先放入待安排。")
+                planningMessage = (planningMessage ?? "") + remedy
                 return
             }
             preferenceIDs = suggested.preferenceIDs
@@ -33,6 +35,7 @@ extension BuddyCaptureDraft {
     }
 
     @MainActor func recordPreview(in feedback: FeedbackService) {
+        guard itemType == .task, !needsConfirmation else { return }
         guard (action == nil || (isMove && targetID != nil)), start != nil else { return }
         let source: FeedbackService.EstimateSource = estimatedFromHistory ? .history :
             (durationIsExplicit ? .explicit : .fallback)
@@ -41,6 +44,9 @@ extension BuddyCaptureDraft {
     }
 
     var needsNewSlot: Bool {
+        if itemType == .event && !opensEvent {
+            guard let start, let end, end > start, (1...1440).contains(minutes) else { return true }
+        }
         if isMove, targetID != nil, start == nil { return true }
         guard let start, let end else { return false }
         if deadlineIsHard, let deadline, deadline < end { return true }
@@ -50,7 +56,7 @@ extension BuddyCaptureDraft {
     /// A move with new constraints has already been previewed here. The legacy
     /// single-task sheet can only carry a date, so it cannot commit these fields.
     var useSimpleMoveSheet: Bool {
-        isMove && allowedWindows.isEmpty && intent?.parameters?.deadline == nil &&
+        itemType == .task && movePolicy == .proposeOnly && isMove && allowedWindows.isEmpty && intent?.parameters?.deadline == nil &&
         intent?.parameters?.newSchedule == nil && intent?.parameters?.durationMinutes == nil
     }
 }

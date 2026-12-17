@@ -267,6 +267,7 @@ final class QuickAddViewModel {
         let intent = pendingUpdateIntents[index]
         currentUpdateIndex = index
         
+        selectedTaskForUpdate = nil
         updateAction = intent.action
         
         // Find matching tasks
@@ -299,14 +300,19 @@ final class QuickAddViewModel {
     
     /// Confirm all intents and execute them
     func confirmAllIntents() async {
+        guard pendingCreateIntents.allSatisfy({ $0.itemType == .task && !$0.needsConfirmation }),
+              !pendingUpdateIntents.contains(where: { $0.targetQuery.itemType == .event }) else {
+            flowState = .error("Review events and unclear items in Buddy Quick Add.")
+            return
+        }
         flowState = .saving
         isSaving = true
         
         let existingTasks = fetchExistingTasks()
         
         // Execute all creates
-        for intent in pendingCreateIntents {
-            loadCreateIntent(at: pendingCreateIntents.firstIndex(where: { $0.title == intent.title }) ?? 0)
+        for index in pendingCreateIntents.indices {
+            loadCreateIntent(at: index)
             await createTaskFromCurrentState()
         }
         
@@ -370,6 +376,7 @@ final class QuickAddViewModel {
     }
     
     private func handleUpdateTaskIntent(_ intent: UpdateTaskIntent, existingTasks: [RhythmTask]) async {
+        selectedTaskForUpdate = nil
         updateAction = intent.action
         intentConfidence = intent.confidence
         
@@ -392,7 +399,8 @@ final class QuickAddViewModel {
     // MARK: - Task Matching
     
     private func findMatchingTasks(for query: TaskTargetQuery, in tasks: [RhythmTask]) -> [RhythmTask] {
-        var results = tasks
+        guard query.itemType != .event else { return [] }
+        var results = tasks.filter { $0.itemType == .task }
         
         // Filter by status if specified
         if let statusFilter = query.statusFilter {
@@ -461,7 +469,7 @@ final class QuickAddViewModel {
         descriptor.fetchLimit = 20 // Limit for LLM context
         
         do {
-            return try context.fetch(descriptor)
+            return try context.fetch(descriptor).filter { $0.itemType == .task }
         } catch {
             print("Failed to fetch tasks: \(error)")
             return []
@@ -471,7 +479,7 @@ final class QuickAddViewModel {
     // MARK: - User Selection Actions
     
     func selectTaskForUpdate(_ task: RhythmTask) {
-        selectedTaskForUpdate = task
+        selectedTaskForUpdate = task.itemType == .task ? task : nil
         flowState = .reviewingUpdate
     }
     
@@ -495,6 +503,13 @@ final class QuickAddViewModel {
     
     /// Create task and optionally proceed to next intent
     func createTask() async {
+        if pendingCreateIntents.indices.contains(currentCreateIndex) {
+            let draft = pendingCreateIntents[currentCreateIndex]
+            guard draft.itemType == .task && !draft.needsConfirmation else {
+                flowState = .error("Review events and unclear items in Buddy Quick Add.")
+                return
+            }
+        }
         await createTaskFromCurrentState()
         
         // Check if there are more intents
@@ -528,10 +543,16 @@ final class QuickAddViewModel {
             task.deadline = deadline
         }
 
-        // Flexible LLM windows ("tonight-ish") stay movable by the auto-planner;
-        // user-picked or exact times are pinned.
-        if task.windowStart != nil {
-            task.scheduleSource = (scheduleWindow?.isFlexible == true) ? .auto : .manual
+        // The legacy task-only screen cannot grant automatic movement.
+        task.itemType = .task
+        task.buddyInbox = task.windowStart == nil
+        task.movePolicy = !task.buddyInbox && scheduleWindow?.isFlexible != true ? .fixed : .proposeOnly
+        task.allowedWindows = scheduleWindow?.allowedWindows ?? []
+        if pendingCreateIntents.indices.contains(currentCreateIndex) {
+            let draft = pendingCreateIntents[currentCreateIndex]
+            task.estimatedMinutes = draft.durationMinutes
+            task.durationIsExplicit = draft.explicitDuration ?? (draft.durationMinutes != nil)
+            task.deadlineIsHard = draft.deadlineIsHard
         }
         
         // Create and link utterance
@@ -589,7 +610,7 @@ final class QuickAddViewModel {
     
     /// Execute update from current state (internal, doesn't change flow)
     private func executeUpdateFromCurrentState() async {
-        guard let task = selectedTaskForUpdate,
+        guard let task = selectedTaskForUpdate, task.itemType == .task,
               let action = updateAction,
               let context = modelContext else {
             saveError = "No task selected"
@@ -601,6 +622,7 @@ final class QuickAddViewModel {
             ? pendingUpdateIntents[currentUpdateIndex]
             : nil
         
+        guard currentUpdateIntent?.targetQuery.itemType != .event else { return }
         // Execute the action
         switch action {
         case .start:
@@ -650,7 +672,7 @@ final class QuickAddViewModel {
                let newSchedule = params.newSchedule {
                 task.windowStart = newSchedule.start
                 task.windowEnd = newSchedule.end
-                task.scheduleSource = .manual // Explicit voice reschedule pins the window
+                task.movePolicy = .fixed
                 eventLogService.logTaskRescheduled(task)
             }
         }
@@ -713,7 +735,7 @@ final class QuickAddViewModel {
         
         var successCount = 0
         
-        for task in matchedTasks {
+        for task in matchedTasks where task.itemType == .task {
             switch action {
             case .start:
                 task.start()
