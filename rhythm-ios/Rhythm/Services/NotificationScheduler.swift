@@ -18,6 +18,28 @@ final class NotificationScheduler: @unchecked Sendable {
     
     // MARK: - Private Properties
     
+    var allowReminders = true
+    var isolated = false
+    var allowCheckIn = true
+    var playSounds = true
+    var minutesBefore = AppConfig.windowReminderMinutesBefore
+    var quietDate: Date?
+    var muteStart = 22 * 60
+    var muteEnd = 8 * 60
+
+    static func isMuted(_ date: Date, from start: Int, to end: Int, calendar: Calendar = .current) -> Bool {
+        let minute = calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
+        return start > end ? minute >= start || minute < end : minute >= start && minute < end
+    }
+
+    private func allowed(_ date: Date) -> Bool {
+        allowReminders && isAuthorized && !Self.isMuted(date, from: muteStart, to: muteEnd)
+    }
+
+    func cancelMorningPreview() async {
+        center.removePendingNotificationRequests(withIdentifiers: ["morning_preview"])
+    }
+
     private let center = UNUserNotificationCenter.current()
     
     // MARK: - Notification Types
@@ -73,7 +95,7 @@ final class NotificationScheduler: @unchecked Sendable {
         // Morning preview actions
         let viewPlanAction = UNNotificationAction(
             identifier: "view_plan",
-            title: "See my day",
+            title: "查看今天",
             options: .foreground
         )
         
@@ -86,19 +108,19 @@ final class NotificationScheduler: @unchecked Sendable {
         // Window start actions
         let startAction = UNNotificationAction(
             identifier: "start_task",
-            title: "Let's do it",
+            title: "开始专注",
             options: .foreground
         )
         
         let snooze10Action = UNNotificationAction(
             identifier: "snooze_10",
-            title: "10 more minutes",
+            title: "10 分钟后再提醒",
             options: []
         )
         
         let snooze30Action = UNNotificationAction(
             identifier: "snooze_30",
-            title: "30 more minutes",
+            title: "30 分钟后再提醒",
             options: []
         )
         
@@ -111,20 +133,20 @@ final class NotificationScheduler: @unchecked Sendable {
         // Window end actions
         let doneAction = UNNotificationAction(
             identifier: "mark_done",
-            title: "Done!",
-            options: []
+            title: "已完成",
+            options: .foreground
         )
         
         let moreTimeAction = UNNotificationAction(
             identifier: "need_more_time",
-            title: "Need more time",
+            title: "再给我一点时间",
             options: .foreground
         )
         
         let skipAction = UNNotificationAction(
             identifier: "skip_task",
-            title: "Not today",
-            options: .destructive
+            title: "今天先不做",
+            options: [.foreground, .destructive]
         )
         
         let windowEndCategory = UNNotificationCategory(
@@ -148,22 +170,12 @@ final class NotificationScheduler: @unchecked Sendable {
         topTaskTitle: String?,
         at time: DateComponents? = nil
     ) async {
-        guard isAuthorized else { return }
-        
+        guard isAuthorized, allowReminders else { return }
+
         let content = UNMutableNotificationContent()
-        content.title = "Good morning ☀️"
-        
-        if taskCount == 0 {
-            content.body = "Your day is wide open. What would you like to focus on?"
-        } else if taskCount == 1, let title = topTaskTitle {
-            content.body = "You have one thing on your radar: \(title)"
-        } else if let title = topTaskTitle {
-            content.body = "You have \(taskCount) things planned. Starting with: \(title)"
-        } else {
-            content.body = "You have \(taskCount) things planned. Ready to see your rhythm?"
-        }
-        
-        content.sound = .default
+        content.title = "早上好"
+        content.body = "看看今天的安排，选一件想先做的事吧。"
+        content.sound = playSounds ? .default : nil
         content.categoryIdentifier = NotificationType.morningPreview.categoryIdentifier
         
         var triggerComponents = time ?? DateComponents()
@@ -172,6 +184,7 @@ final class NotificationScheduler: @unchecked Sendable {
             triggerComponents.minute = AppConfig.morningPreviewMinute
         }
         
+        if let date = Calendar.current.date(from: triggerComponents), !allowed(date) { return }
         let trigger = UNCalendarNotificationTrigger(dateMatching: triggerComponents, repeats: true)
         
         let request = UNNotificationRequest(
@@ -193,21 +206,21 @@ final class NotificationScheduler: @unchecked Sendable {
         
         // Schedule notification a few minutes before window starts
         let notificationTime = windowStart.addingTimeInterval(
-            -Double(AppConfig.windowReminderMinutesBefore * 60)
+            -Double(minutesBefore * 60)
         )
         
-        guard notificationTime > Date() else { return }
+        guard notificationTime > Date(), allowed(notificationTime) else { return }
         
         let content = UNMutableNotificationContent()
-        content.title = "Ready for \(task.title)?"
+        content.title = "准备开始「\(task.title)」吗？"
         
         if let openingAction = task.openingAction {
-            content.body = "Start with: \(openingAction)"
+            content.body = "第一步是\(openingAction)"
         } else {
-            content.body = "Your window is opening up. Want to dive in?"
+            content.body = "快到时间了，准备好就开始吧。"
         }
         
-        content.sound = .default
+        content.sound = playSounds ? .default : nil
         content.categoryIdentifier = NotificationType.windowStart.categoryIdentifier
         content.userInfo = ["taskId": task.id.uuidString]
         
@@ -232,12 +245,13 @@ final class NotificationScheduler: @unchecked Sendable {
     /// Schedule window end check-in
     func scheduleWindowEnd(for task: RhythmTask) async {
         guard isAuthorized, let windowEnd = task.windowEnd else { return }
-        guard windowEnd > Date() else { return }
+        guard windowEnd > Date(), allowCheckIn, allowed(windowEnd),
+              quietDate.map({ !Calendar.current.isDate($0, inSameDayAs: windowEnd) }) ?? true else { return }
         
         let content = UNMutableNotificationContent()
-        content.title = "How did \(task.title) go?"
-        content.body = "Your window is wrapping up. Did you get to it?"
-        content.sound = .default
+        content.title = "「\(task.title)」怎么样？"
+        content.body = "结束了可以来聊聊，想歇一会儿也可以。"
+        content.sound = playSounds ? .default : nil
         content.categoryIdentifier = NotificationType.windowEnd.categoryIdentifier
         content.userInfo = ["taskId": task.id.uuidString]
         
@@ -261,12 +275,12 @@ final class NotificationScheduler: @unchecked Sendable {
     
     /// Schedule snooze reminder
     func scheduleSnoozeReminder(for task: RhythmTask, at time: Date) async {
-        guard isAuthorized, time > Date() else { return }
+        guard allowed(time), time > Date() else { return }
         
         let content = UNMutableNotificationContent()
-        content.title = "Back to \(task.title)?"
-        content.body = "Your snooze is up. Ready to give it another go?"
-        content.sound = .default
+        content.title = "再看看「\(task.title)」吗？"
+        content.body = "休息结束了，要继续吗？"
+        content.sound = playSounds ? .default : nil
         content.categoryIdentifier = NotificationType.windowStart.categoryIdentifier
         content.userInfo = ["taskId": task.id.uuidString]
         
@@ -292,6 +306,7 @@ final class NotificationScheduler: @unchecked Sendable {
     
     /// Cancel all notifications for a task
     func cancelNotifications(for taskId: UUID) {
+        guard !isolated else { return }
         let identifiers = [
             "window_start_\(taskId.uuidString)",
             "window_end_\(taskId.uuidString)"
@@ -321,9 +336,10 @@ final class NotificationScheduler: @unchecked Sendable {
     
     /// Reschedule notifications for a task (after snooze/reschedule)
     func rescheduleNotifications(for task: RhythmTask) async {
+        guard !isolated else { return }
         cancelNotifications(for: task.id)
         
-        if task.status != .done {
+        if task.status != .done && !task.buddyAllDay && !task.buddyInbox {
             await scheduleWindowStart(for: task)
             await scheduleWindowEnd(for: task)
         }
@@ -336,7 +352,7 @@ extension NotificationScheduler {
     /// Generate gentle, varied notification copy
     static func gentleWindowStartCopy(for task: RhythmTask) -> (title: String, body: String) {
         let titles = [
-            "Ready for \(task.title)?",
+            "准备开始「\(task.title)」吗？",
             "Time for \(task.title)",
             "\(task.title) window is here",
             "Your \(task.title) time"
@@ -345,7 +361,7 @@ extension NotificationScheduler {
         let bodies: [String]
         if let opening = task.openingAction {
             bodies = [
-                "Start with: \(opening)",
+                "第一步是\(opening)",
                 "First step: \(opening)",
                 "Begin by: \(opening)"
             ]

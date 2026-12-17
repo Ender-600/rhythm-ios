@@ -92,10 +92,8 @@ final class LLMService {
 
     // MARK: - Initialization
     
-    init(
-        baseURL: URL = AppConfig.apiBaseURL
-    ) {
-        self.baseURL = baseURL
+    init(baseURL: URL? = nil) {
+        self.baseURL = baseURL ?? AppConfig.apiBaseURL
         
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = AppConfig.apiTimeout
@@ -110,9 +108,18 @@ final class LLMService {
         lastError = nil
         
         defer { isProcessing = false }
-        
+
+#if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-BuddyUITest") {
+            return generateFallbackIntentResult(from: utterance)
+        }
+#endif
         do {
             let response = try await callBackend(utterance: utterance, existingTasks: existingTasks)
+            // The backend's unconfigured parser only knows broad day parts.
+            if response.source == "backend_fallback", let parsed = BuddyLocalParser.parse(utterance) {
+                return parsed
+            }
             return response.toVoiceIntentResult(rawUtterance: utterance)
         } catch let error as LLMError {
             lastError = error
@@ -180,7 +187,7 @@ final class LLMService {
     
     /// Generate fallback intents when LLM is unavailable (supports multiple)
     private func generateFallbackIntentResult(from utterance: String) -> VoiceIntentResult {
-        let lowercased = utterance.lowercased()
+        if let parsed = BuddyLocalParser.parse(utterance) { return parsed }
         var createIntents: [CreateTaskIntent] = []
         var updateIntents: [UpdateTaskIntent] = []
         

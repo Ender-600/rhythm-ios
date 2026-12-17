@@ -24,9 +24,7 @@ final class EventLogService {
     
     func configure(with modelContext: ModelContext) {
         self.modelContext = modelContext
-        Task {
-            await refreshPendingCount()
-        }
+        refreshPendingCount()
     }
     
     // MARK: - Logging Methods
@@ -203,7 +201,7 @@ final class EventLogService {
     }
     
     /// Refresh pending upload count
-    func refreshPendingCount() async {
+    func refreshPendingCount() {
         guard let context = modelContext else {
             pendingUploadCount = 0
             return
@@ -236,9 +234,7 @@ final class EventLogService {
             print("Failed to mark events as uploaded: \(error)")
         }
         
-        Task {
-            await refreshPendingCount()
-        }
+        refreshPendingCount()
     }
     
     // MARK: - Analytics Helpers

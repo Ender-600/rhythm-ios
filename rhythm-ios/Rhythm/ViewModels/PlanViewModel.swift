@@ -25,6 +25,8 @@ final class PlanViewModel {
     private let notificationScheduler: NotificationScheduler
     private let eventLogService: EventLogService
     private let calendarService: CalendarService?
+    private let autoPlanService: AutoPlanService?
+    @ObservationIgnored nonisolated(unsafe) private var planChangeObserver: (any NSObjectProtocol)?
     
     // MARK: - Types
     
@@ -82,15 +84,32 @@ final class PlanViewModel {
     init(
         notificationScheduler: NotificationScheduler,
         eventLogService: EventLogService,
-        calendarService: CalendarService? = nil
+        calendarService: CalendarService? = nil,
+        autoPlanService: AutoPlanService? = nil
     ) {
         self.notificationScheduler = notificationScheduler
         self.eventLogService = eventLogService
         self.calendarService = calendarService
+        self.autoPlanService = autoPlanService
     }
-    
+
+    deinit {
+        if let planChangeObserver {
+            NotificationCenter.default.removeObserver(planChangeObserver)
+        }
+    }
+
     func configure(with modelContext: ModelContext) {
         self.modelContext = modelContext
+        planChangeObserver = NotificationCenter.default.addObserver(
+            forName: .rhythmPlanDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.loadAllTasks()
+            }
+        }
         Task {
             await loadAllTasks()
         }
@@ -296,24 +315,27 @@ final class PlanViewModel {
         
         // Reschedule notifications
         await notificationScheduler.rescheduleNotifications(for: task)
-        
+
         try? modelContext?.save()
+        autoPlanService?.requestReplan()
         await loadAllTasks()
     }
-    
+
     func startTask(_ task: RhythmTask) {
         task.start()
         eventLogService.logTaskStarted(task)
         try? modelContext?.save()
+        autoPlanService?.requestReplan()
     }
-    
+
     func skipTask(_ task: RhythmTask) async {
         task.skip()
         eventLogService.logTaskSkipped(task)
-        
+
         notificationScheduler.cancelNotifications(for: task.id)
-        
+
         try? modelContext?.save()
+        autoPlanService?.requestReplan()
         await loadAllTasks()
     }
 
@@ -361,6 +383,7 @@ final class PlanViewModel {
             }
         }
 
+        autoPlanService?.requestReplan()
         await loadAllTasks()
 
         return task

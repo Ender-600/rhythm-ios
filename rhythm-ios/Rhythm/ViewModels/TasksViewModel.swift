@@ -28,19 +28,38 @@ final class TasksViewModel {
     private var modelContext: ModelContext?
     private let eventLogService: EventLogService
     private let notificationScheduler: NotificationScheduler
+    private let autoPlanService: AutoPlanService?
+    @ObservationIgnored nonisolated(unsafe) private var planChangeObserver: (any NSObjectProtocol)?
 
     // MARK: - Initialization
 
     init(
         eventLogService: EventLogService,
-        notificationScheduler: NotificationScheduler
+        notificationScheduler: NotificationScheduler,
+        autoPlanService: AutoPlanService? = nil
     ) {
         self.eventLogService = eventLogService
         self.notificationScheduler = notificationScheduler
+        self.autoPlanService = autoPlanService
+    }
+
+    deinit {
+        if let planChangeObserver {
+            NotificationCenter.default.removeObserver(planChangeObserver)
+        }
     }
 
     func configure(with modelContext: ModelContext) {
         self.modelContext = modelContext
+        planChangeObserver = NotificationCenter.default.addObserver(
+            forName: .rhythmPlanDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.loadTasks()
+            }
+        }
         Task {
             await loadTasks()
         }
@@ -122,6 +141,7 @@ final class TasksViewModel {
         // Immediately add to tasks array for instant UI update.
         tasks.insert(task, at: 0)
         normalizePrioritizationRanks()
+        autoPlanService?.requestReplan()
 
         showingAddSheet = false
     }
@@ -138,6 +158,7 @@ final class TasksViewModel {
         eventLogService.logTaskStarted(task)
 
         try? modelContext?.save()
+        autoPlanService?.requestReplan()
     }
 
     func pauseTask(_ task: RhythmTask) {
@@ -161,6 +182,7 @@ final class TasksViewModel {
         notificationScheduler.cancelNotifications(for: task.id)
 
         try? modelContext?.save()
+        autoPlanService?.requestReplan()
     }
 
     func skipTask(_ task: RhythmTask) {
@@ -170,6 +192,7 @@ final class TasksViewModel {
         notificationScheduler.cancelNotifications(for: task.id)
 
         try? modelContext?.save()
+        autoPlanService?.requestReplan()
     }
 
     func snoozeTask(_ task: RhythmTask, option: SnoozeOption) async {
@@ -186,6 +209,7 @@ final class TasksViewModel {
         await notificationScheduler.rescheduleNotifications(for: task)
 
         try? modelContext?.save()
+        autoPlanService?.requestReplan()
     }
 
     func snoozeTaskToCustomTime(_ task: RhythmTask, start: Date, end: Date?) {
@@ -199,6 +223,7 @@ final class TasksViewModel {
         }
 
         try? modelContext?.save()
+        autoPlanService?.requestReplan()
         showingSnoozeSheet = false
     }
 
@@ -208,6 +233,7 @@ final class TasksViewModel {
 
         modelContext?.delete(task)
         try? modelContext?.save()
+        autoPlanService?.requestReplan()
 
         Task {
             await loadTasks()
@@ -335,6 +361,7 @@ final class TasksViewModel {
 
         if didChange {
             try? modelContext?.save()
+            autoPlanService?.requestReplan()
         }
     }
 }

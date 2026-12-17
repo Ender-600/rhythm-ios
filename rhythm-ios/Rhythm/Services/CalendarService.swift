@@ -14,6 +14,8 @@ struct AppleCalendarEvent: Identifiable, Equatable {
     let startDate: Date
     let endDate: Date
     let calendarTitle: String
+    var isAllDay = false
+    var location: String? = nil
 }
 
 struct CalendarExportResult: Equatable {
@@ -76,6 +78,7 @@ final class CalendarService {
     }
 
     private let eventStore = EKEventStore()
+    var readingEnabled = true
 
     private(set) var accessLevel: AccessLevel = .notDetermined
     private(set) var calendarCount = 0
@@ -143,7 +146,7 @@ final class CalendarService {
     func refreshCalendarInfo(daysAhead: Int = 7) {
         refreshAuthorizationStatus()
 
-        guard accessLevel.canRead else {
+        guard readingEnabled, accessLevel.canRead else {
             calendarCount = 0
             upcomingEvents = []
             return
@@ -170,6 +173,33 @@ final class CalendarService {
             }
     }
 
+    /// Busy-time requests exclude all-day events. Calendar screens include them.
+    /// Returns an empty list when read access hasn't been granted.
+    func events(from start: Date, to end: Date, includeAllDay: Bool = false) -> [AppleCalendarEvent] {
+        guard readingEnabled else { return [] }
+        refreshAuthorizationStatus()
+
+        guard accessLevel.canRead, start < end else { return [] }
+
+        let calendars = eventStore.calendars(for: .event)
+        let predicate = eventStore.predicateForEvents(withStart: start, end: end, calendars: calendars)
+
+        return eventStore.events(matching: predicate)
+            .filter { includeAllDay || !$0.isAllDay }
+            .sorted { $0.startDate < $1.startDate }
+            .map { event in
+                AppleCalendarEvent(
+                    id: event.eventIdentifier ?? UUID().uuidString,
+                    title: event.title ?? "Untitled",
+                    startDate: event.startDate,
+                    endDate: event.endDate,
+                    calendarTitle: event.calendar.title,
+                    isAllDay: event.isAllDay,
+                    location: event.location
+                )
+            }
+    }
+
     func upsertCalendarEvent(for task: RhythmTask) throws {
         refreshAuthorizationStatus()
 
@@ -184,6 +214,11 @@ final class CalendarService {
             ?? task.deadline
             ?? start.addingTimeInterval(TimeInterval((task.estimatedMinutes ?? 30) * 60))
 
+        // EventKit cannot resolve a previous export with write-only access.
+        // Refuse the update instead of creating a duplicate on every edit.
+        if task.appleCalendarEventIdentifier != nil && !accessLevel.canRead {
+            throw CalendarError.readAccessRequired
+        }
         let event: EKEvent
         if let existingId = task.appleCalendarEventIdentifier,
            let existingEvent = eventStore.event(withIdentifier: existingId) {
@@ -198,8 +233,10 @@ final class CalendarService {
         }
 
         event.title = task.title
+        event.isAllDay = task.buddyAllDay
+        if task.buddyCalendarEntry { event.location = task.buddyLocation }
         event.startDate = start
-        event.endDate = max(end, start.addingTimeInterval(15 * 60))
+        event.endDate = end > start ? end : start.addingTimeInterval(15 * 60)
         event.notes = calendarNotes(for: task)
 
         try eventStore.save(event, span: .thisEvent, commit: true)
@@ -240,10 +277,10 @@ final class CalendarService {
     }
 
     private func calendarNotes(for task: RhythmTask) -> String {
-        var parts = ["Created by Rhythm."]
+        var parts = ["由 Rhythm 创建"]
 
         if let openingAction = task.openingAction {
-            parts.append("First step: \(openingAction)")
+            parts.append("第一步是\(openingAction)")
         }
         if let notes = task.notes {
             parts.append(notes)

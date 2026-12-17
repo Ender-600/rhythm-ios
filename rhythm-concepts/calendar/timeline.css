@@ -1,0 +1,165 @@
+/* 24-hour canvas. Horizontal offsets match the calendar header. */
+.rc-time-scroll {
+  flex: 1 1 auto;
+  position: relative;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  font-variant-numeric: tabular-nums;
+  -webkit-overflow-scrolling: touch;
+}
+.rc-time-scroll::-webkit-scrollbar { display: none }
+.rc-time-canvas {
+  position: relative;
+  display: flex;
+  isolation: isolate;
+  width: 100%;
+  box-sizing: border-box;
+  padding-left: var(--rc-gutter);
+}
+.rc-time-hour {
+  pointer-events: none;
+  position: absolute;
+  inset-inline: 0;
+  height: 0;
+}
+.rc-time-hour::after {
+  content: "";
+  position: absolute;
+  height: 1px;
+  left: var(--rc-gutter);
+  right: 0;
+  background: var(--line);
+}
+.rc-time-hour time, .rc-time-now {
+  position: absolute;
+  left: 0;
+  width: var(--rc-gutter);
+  box-sizing: border-box;
+  transform: translateY(-50%);
+  font-size: 11.5px;
+  line-height: 15px;
+  font-weight: 470;
+  letter-spacing: -.2px;
+  color: var(--muted);
+  text-align: right;
+  padding-right: 8px;
+}
+.rc-time-week .rc-time-hour time { font-size: 11px }
+.rc-time-hour:first-child time { transform: translateY(1px) }
+.rc-time-hour:nth-child(25) time { transform: translateY(-100%) }
+.rc-time-hour:nth-child(25)::after { transform: translateY(-1px) }
+.rc-time-col {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+}
+.rc-time-col + .rc-time-col { box-shadow: inset 1px 0 var(--line) }
+.rc-time-selected { background: color-mix(in srgb, var(--accent) 2.6%, transparent) }
+.rc-time-slot {
+  position: absolute;
+  z-index: 1;
+  padding: 1px 2px 1px 1px;
+  box-sizing: border-box;
+}
+.rc-time-single .rc-time-slot { padding-right: 4px }
+.rc-time-scroll .rc-time-event {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  position: relative;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  background: var(--tint);
+  color: var(--title, var(--ink));
+  padding: 0 8px 0 11px;
+  gap: 7px;
+  text-align: left;
+  font-size: 14px;
+  line-height: 17px;
+  letter-spacing: -.15px;
+}
+.rc-time-event::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3.5px;
+  background: var(--tone);
+  border-radius: 6px;
+}
+.rc-time-event > strong, .rc-time-event > small {
+  display: block;
+  pointer-events: none;
+  max-width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  color: inherit;
+}
+.rc-time-event > strong { font-size: inherit; font-weight: 590; line-height: inherit }
+.rc-time-event > small {
+  margin-left: auto;
+  font-size: 12px;
+  line-height: 15px;
+  font-weight: 430;
+  letter-spacing: -.15px;
+  opacity: .9;
+  flex: none;
+}
+.rc-time-scroll .rc-time-stacked {
+  flex-direction: column;
+  align-items: flex-start;
+  padding-top: 3px;
+  gap: 1px;
+}
+.rc-time-stacked > small { margin-left: 0 }
+.rc-time-scroll .rc-time-tall { padding-top: 6px; gap: 3px }
+.rc-time-scroll .rc-time-slim {
+  font-size: 12px;
+  line-height: 15px;
+  padding-inline: 7px 4px;
+  border-radius: 4px;
+  letter-spacing: -.2px;
+}
+.rc-time-slim::before { width: 3px }
+.rc-time-slim > small { font-size: 11px; line-height: 14px }
+.rc-time-scroll .rc-time-narrow { padding-inline: 5px 1px; font-size: 11px }
+.rc-time-narrow::before { width: 2px }
+.rc-time-scroll .rc-time-tiny { font-size: 12px; line-height: 15px; border-radius: 4px }
+.rc-time-scroll .rc-time-event:focus-visible { outline-offset: -2px; outline-color: var(--tone) }
+.rc-time-now, .rc-time-line { pointer-events: none; z-index: 3 }
+.rc-time-now { font-size: 11.5px; color: var(--hot); font-weight: 610; padding-right: 7px }
+.rc-time-line {
+  position: absolute;
+  display: block;
+  left: 0;
+  right: 0;
+  height: 1.5px;
+  background: var(--hot);
+  transform: translateY(-50%);
+}
+.rc-time-line::before {
+  content: "";
+  position: absolute;
+  left: -3.5px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 100%;
+  transform: translateY(-50%);
+  background: inherit;
+}

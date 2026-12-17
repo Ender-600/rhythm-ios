@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rhythm · 五种日常节奏</title>
+<link rel="stylesheet" href="gallery.css">
+<link rel="stylesheet" href="design.css">
+</head>
+<body>
+<main id="rhythm-living" class="studio">
+  <header class="desk-head">
+    <div class="desk-label"><svg width="31" height="31" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="4.6" stroke-linecap="round" aria-hidden="true"><path transform="skewX(-13) translate(3.6 0)" d="M5 13v7m7-14v20m7-17v14m7-10v5"/></svg>Rhythm</div>
+    <nav aria-label="切换设计"><button data-index="-1" aria-label="五版总览">总览</button><button data-index="0">潮汐</button><button data-index="1">时序</button><button data-index="2">留白</button><button data-index="3">搭子</button><button data-index="4">日笺</button></nav>
+    <button class="reset" aria-label="重置演示"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.85" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 1 2 6M3 4v8h8"/></svg>重置演示</button>
+  </header>
+  <div class="board">
+    <section class="sample" data-variant="潮汐" aria-label="潮汐"><button class="name" data-index="0"><em>01</em> 潮汐 <span>今日概览</span></button><div class="device" data-id="0"></div></section>
+    <section class="sample" data-variant="时序" aria-label="时序"><button class="name" data-index="1"><em>02</em> 时序 <span>时间轴</span></button><div class="device" data-id="1"></div></section>
+    <section class="sample" data-variant="留白" aria-label="留白"><button class="name" data-index="2"><em>03</em> 留白 <span>单项专注</span></button><div class="device" data-id="2"></div></section>
+    <section class="sample" data-variant="搭子" aria-label="搭子"><button class="name" data-index="3"><em>04</em> 搭子 <span>主动对话</span></button><div class="device" data-id="3"></div></section>
+    <section class="sample" data-variant="日笺" aria-label="日笺"><button class="name" data-index="4"><em>05</em> 日笺 <span>日程手账</span></button><div class="device" data-id="4"></div></section>
+    <aside><div class="edition"></div><h1></h1><p></p><div class="sample-action"></div></aside>
+  </div>
+  <footer><span>点选版本名称可放大体验</span><span>本地演示　·　语音使用示例文本　·　不读取日历</span></footer>
+</main>
+<script src="prototype.js"></script>
+<script src="gallery.js"></script>
+</body></html>

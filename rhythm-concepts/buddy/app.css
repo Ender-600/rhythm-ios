@@ -1,0 +1,35 @@
+/* Transition between the calendar and the companion uses the same phone bounds. */
+.vD button.d-round{width:44px;height:44px}
+.vD .d-head>div:last-child{display:flex;gap:6px}
+.vD .display[data-screen=quiet]{padding:0}
+.vD .d-talk>.d-dialog{min-width:223px}
+.vD .d-pass h1,.vD .d-shift h2,.vD .d-slip b{overflow-wrap:anywhere}
+.rc-D .rc-foot{gap:3px;padding-inline:14px}
+.rc-D .rc-exit{border-radius:24px;min-height:46px;padding:0 10px 0 6px;font-size:16px;gap:1px;font-weight:590}
+.rc-D .rc-foot .rc-filter,.rc-D .rc-foot .rc-turn{padding:0 12px}
+.rc-D .rc-foot .rc-today{padding:0 17px}
+.rc-D .rc-time-event.rc-done strong::before{content:"✓ ";font-weight:700}
+.rc-D .rc-time-event.rc-done{opacity:.78}
+.rc-D .rc-time-event.rc-done strong{text-decoration:line-through;text-decoration-color:color-mix(in srgb,currentColor 65%,transparent)}
+.rc-phone .notify{position:absolute;z-index:9;inset:auto 14px 96px;min-height:53px;padding:8px 17px;border-radius:22px;background:var(--ink);color:#fff;font-size:14px;font-weight:550;display:flex;align-items:center;justify-content:space-between;gap:12px;box-shadow:0 5px 20px #12141a29}
+.rc-phone .notify button{font-size:14px;font-weight:650;min-height:40px;padding-inline:8px}
+.phone .notify button{min-height:38px}
+.bd-window{position:relative;flex:none;overflow:hidden;border-radius:calc(41px * var(--scale,1));box-shadow:0 23px 50px -25px #2a184033,0 1px 1px #15002f12,0 0 0 1px #3e235409}
+.bd-window.landscape{border-radius:calc(35px * var(--scale,1))}
+.bd-device{position:absolute;inset:0 auto auto 0;transform:scale(var(--scale,1));transform-origin:left top}
+.bd-device .phone{box-shadow:none}
+.bd-device .rc-phone{outline:none}
+.bd-device .rc-scene,.bd-device .phone{overscroll-behavior:contain}
+@media screen and (prefers-reduced-motion:no-preference){
+ .bd-device .d-talk .d-dialog{animation:bd-greet .3s cubic-bezier(.17,.85,.42,1.34)}
+ @keyframes bd-greet{from{transform:rotate(-2deg) translateY(6px) scale(.93);opacity:.4}}
+}
+.display[data-screen=custom] .x-hero{margin:10px 0 14px}
+.display[data-screen=custom] .x-label{margin-top:12px}
+.rc-D .rc-picklist .rc-event{height:55px;margin-bottom:4px}
+.rc-D .rc-picklist h3{height:38px}
+.bd-value{line-height:1.5;font-size:16px;font-variant-numeric:tabular-nums}
+.x-field .bd-value{color:var(--ink);font-size:17px;font-weight:560;height:27px}
+.rc-panel .rc-form .bd-value{margin-left:auto}
+.rc-panel .rc-form .rc-times .bd-value:last-child{margin-left:0}
+

@@ -1,0 +1,206 @@
+/* 时序 · 统一控件 */
+.vB .b-head,.vB .b-hello,.vB .b-day-title,.vB .b-top,.vB .b-top>div,.vB .b-bottom,.vB .b-foot,.vB .b-live-actions{display:flex;align-items:center;justify-content:space-between;flex:none}
+.vB .b-head{height:58px;position:relative;padding:0 13px}
+.vB .b-head>b{position:absolute;left:50%;transform:translateX(-50%);font-size:17px;font-weight:600;white-space:nowrap}
+.vB .b-side{display:flex;align-items:center}
+.vB .b-ic{height:43px;width:43px;border-radius:50%}
+.vB .b-title{padding:17px 22px 18px}
+.vB .b-title h1,.vB .b-day-title h1,.vB .b-detail-name,.vB .b-empty h1,.vB .b-ease{font-size:31px;font-weight:670;line-height:1.28;letter-spacing:-1px}
+.vB .b-title p,.vB .b-ease-copy,.vB .b-empty p,.vB .b-empty-copy{font-size:15px;line-height:1.65;color:var(--muted);margin-top:8px}
+.vB .b-pad{padding:0 22px}
+.vB .b-grow,.vB .b-grid{flex:1;overflow:auto;scrollbar-width:none;min-height:0}
+.vB .b-section{margin:22px 0 6px;font-size:13px;color:var(--muted);font-weight:520}
+.vB .b-line{display:flex;min-height:78px;gap:13px;padding:14px 0;text-align:left;width:100%;border-bottom:1px solid var(--rule);justify-content:flex-start}
+.vB .b-words{display:flex;flex-direction:column;gap:4px;text-align:left;min-width:0;flex:1}
+.vB .b-words b,.vB .b-name b,.vB .b-change-title b,.vB .b-detail-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vB .b-words b{font-size:16px;font-weight:575}
+.vB .b-words small,.vB .b-date-time small,.vB .b-memo time{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.vB .b-line>svg{color:var(--muted)}
+.vB .b-symbol{height:41px;width:41px;display:grid;place-items:center;border-radius:13px;flex:none;background:#eff1f4;color:#42454c}
+.vB .b-foot{gap:12px;padding:14px 22px 5px;justify-content:center;margin-top:auto}
+.vB .b-stack{flex-direction:column;gap:6px}
+.vB .b-major,.vB .b-minor{height:55px;width:100%;border-radius:28px;font-size:16px;font-weight:600;flex:1 1 auto;gap:9px}
+.vB .b-major,.vB .b-talk,.vB .b-add{background:var(--accent);color:var(--on)}
+.vB .b-minor{background:var(--soft);max-width:47%;color:var(--ink)}
+.vB .b-major+.b-minor{max-width:40%}
+.vB .b-privacy,.vB .b-text{height:42px;font-size:14px;color:var(--muted);gap:7px}
+.vB .b-text{color:var(--ink);font-weight:550}
+.vB .b-brand{font:650 22px/1 "Helvetica Neue",sans-serif;letter-spacing:-.8px;display:inline-flex;gap:6px;align-items:center}
+.vB .b-toggle{flex:none;width:48px;height:28px;background:#d9dce1;border-radius:22px;padding:3px}
+.vB .b-toggle i{display:block;width:22px;height:22px;border-radius:50%;background:white;box-shadow:0 1px 3px #0002}
+.vB .b-toggle.b-on{background:#191b20}
+.vB .b-toggle.b-on i{margin-left:auto}
+.vB .b-check{flex:none;width:21px;height:21px;border-radius:7px;display:grid;place-items:center;box-shadow:inset 0 0 0 1.5px #a2a5ab}
+.vB .b-checked{background:var(--accent);color:#fff;box-shadow:none}
+.vB .b-chip{display:inline-flex;border-radius:28px;background:var(--soft);font-size:13px;height:36px;padding:0 13px;gap:3px;font-weight:550}
+.vB .b-fixed{display:flex;gap:7px;font-size:14px;color:var(--muted);align-items:center;margin:17px 0 19px;overflow-wrap:anywhere}
+.vB .b-play{display:inline-flex;align-items:center}
+
+/* 首页 · 日程色块 */
+.vB .b-top{padding:6px 20px 17px}
+.vB .b-month{font-size:32px;font-weight:710;letter-spacing:-1.4px;gap:9px;line-height:43px}
+.vB .b-add{width:38px;height:38px;border-radius:50%;margin-left:5px}
+.vB .b-days{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;padding:0 15px}
+.vB .b-days button{padding:7px 0 9px;flex-direction:column;gap:6px;border-radius:16px;position:relative}
+.vB .b-days small{font-size:12px;color:var(--muted)}
+.vB .b-days b{font-size:18px;font-weight:550}
+.vB .b-days .b-selected{background:var(--accent);color:var(--on)}
+.vB .b-days .b-selected small{color:inherit}
+.vB .b-days .b-selected:after{content:"";height:4px;width:4px;background:currentColor;border-radius:10px;position:absolute;bottom:4px}
+.vB .b-grid{margin:20px 0 0;padding:18px 20px 8px;border-top:1px solid var(--rule)}
+.vB .b-row{display:grid;grid-template-columns:58px minmax(0,1fr);gap:3px;position:relative}
+.vB .b-row+.b-row{margin-top:18px}
+.vB .b-row>time,.vB .b-now strong{font-size:14px;font-weight:530;font-variant-numeric:tabular-nums;color:#5d6470;padding-top:8px}
+.vB .b-block{background:#fae4d4;color:#73330e;display:flex;flex-direction:column;align-items:stretch;border-radius:15px;padding:13px 13px 13px 17px;position:relative;gap:6px;min-width:0}
+.vB .b-block:before{content:"";width:3px;border-radius:8px;position:absolute;left:5px;top:15px;bottom:15px;background:currentColor;opacity:.62}
+.vB .b-hue-0{background:#f2f3f5;color:#696f79}
+.vB .b-hue-1{background:#dceaff;color:#1647ab}
+.vB .b-hue-2{background:#ebe5ff;color:#613fa3}
+.vB .b-hue-3{background:#dff3e8;color:#19624b}
+.vB .b-hue-4{background:#ffeadb;color:#934200}
+.vB .b-grid .b-hue-2{min-height:103px}
+.vB .b-grid .b-hue-3{min-height:89px}
+.vB .b-name{display:flex;align-items:center;gap:8px;text-align:left}
+.vB .b-name b{margin-right:auto;font-size:16px;font-weight:600}
+.vB .b-block>span+span{font-size:13px;font-weight:450;text-align:left;margin-left:25px}
+.vB .b-now{display:flex;align-items:center;gap:11px;height:35px}
+.vB .b-now strong{padding:0;color:#e03b23;font-weight:630}
+.vB .b-now i{height:1px;flex:1;background:#fa4b37;position:relative}
+.vB .b-now i:before{content:"";position:absolute;left:0;top:-3.25px;width:7.5px;height:7.5px;border-radius:100%;background:#f84b35}
+.vB .b-ask{margin:0 0 17px 61px;display:flex;align-items:center;background:#f5fba5;color:#242408;border-radius:13px}
+.vB .b-offer{min-height:46px;padding-left:11px;flex:1;font-size:13px;justify-content:flex-start;gap:6px}
+.vB .b-offer b{font-weight:570;letter-spacing:-.2px}
+.vB .b-skip{width:40px;height:46px}
+.vB .b-bottom{border-top:1px solid var(--rule);padding:14px 20px 1px;font-size:15px;font-weight:570}
+.vB .b-inbox{height:48px;gap:9px}
+.vB .b-inbox span{border-radius:8px;background:var(--soft);padding:3px 7px;font-size:13px;color:var(--muted)}
+.vB .b-talk{padding:0 23px;height:50px;border-radius:60px;gap:10px;font-weight:560}
+.vB .b-foot .b-talk{flex:1;height:55px}
+
+/* 初次打开与空白页 */
+.vB .b-hello{padding:7px 16px 0 23px}
+.vB .b-illustration{position:relative;flex:none;height:275px;width:350px;margin:28px auto 0;isolation:isolate}
+.vB .b-illustration:before{content:'';position:absolute;inset:0;background:radial-gradient(#b1b5be 1px,transparent 1.2px) 0 0/15px 15px;mask-image:radial-gradient(ellipse 65% 69%,#000 35%,transparent);opacity:.77}
+.vB .b-plan-art{position:absolute;left:52px;right:52px;top:18px;background:white;box-shadow:0 18px 30px -9px #2639622a,0 0 0 1px #e4e6eb;border-radius:25px;padding:12px 16px 18px;transform:rotate(-7deg);height:230px}
+.vB .b-art-title{height:45px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--rule)}
+.vB .b-art-title strong{font:700 29px "Helvetica Neue",sans-serif;letter-spacing:-1.8px;margin-right:16px}
+.vB .b-art-title i{width:16px;height:16px;border-radius:50%;background:var(--soft)}
+.vB .b-art-title i.b-current{background:var(--accent)}
+.vB .b-art-body>div{display:flex;align-items:center;gap:11px;height:51px}
+.vB .b-art-body>div:nth-child(2){margin-top:12px}
+.vB .b-art-body time{font-size:11px;color:#6c727e;font-weight:560}
+.vB .b-art-body span{flex:1;display:flex;gap:11px;align-items:center;padding:0 12px;height:39px;border-radius:10px}
+.vB .b-art-body b{width:55%;height:7px;background:currentColor;opacity:.38;border-radius:5px}
+.vB .b-art-now{position:absolute;left:15px;right:14px;top:113px;height:2px;background:#ff654b}
+.vB .b-art-now:before{content:'';position:absolute;left:-1px;top:-4px;width:10px;height:10px;border-radius:50%;background:inherit}
+.vB .b-art-badge,.vB .b-art-stamp{position:absolute;display:grid;place-items:center;box-shadow:0 11px 22px -7px #23324f3b;border-radius:50%}
+.vB .b-art-badge{right:22px;bottom:11px;transform:rotate(9deg);color:#fff;background:#17191e;width:80px;height:80px}
+.vB .b-art-stamp{left:-2px;top:32px;width:56px;height:56px;background:#f5fba5;transform:rotate(-11deg)}
+.vB .b-greet{padding:25px 27px 0}
+.vB .b-greet h1{font-size:38px;line-height:1.23;letter-spacing:-1.5px;font-weight:690}
+.vB .b-greet p{font-size:16px;line-height:1.7;color:var(--muted);margin:16px 0 0}
+.vB .b-bare{margin:44px auto 0}
+.vB .b-bare .b-plan-art{transform:rotate(6deg)}
+.vB .b-bare .b-art-body span{border:1.5px dashed #cbd1da;background:#f8f9fb}
+.vB .b-bare .b-art-badge{transform:rotate(0deg)}
+.vB .b-empty{text-align:center;margin-top:32px}
+.vB .b-empty p{margin:12px 0 0}
+.vB .b-grow .b-bare{margin-top:15px;width:100%}
+
+/* 全天日程与任务 */
+.vB .b-day-title{padding:18px 22px 0}
+.vB .b-day-track{padding:24px 22px 0}
+.vB .b-hours,.vB .b-ruler-numbers{display:flex;justify-content:space-between;align-items:center;font-variant-numeric:tabular-nums;color:var(--muted);font-size:12px}
+.vB .b-day-lane{height:54px;margin-top:9px;background:#f6f7f9;border-radius:11px;position:relative}
+.vB .b-day-lane i{position:absolute;top:4px;bottom:4px;border-radius:8px;border-left:3px solid;opacity:.87;min-width:5px}
+.vB .b-day-lane b{position:absolute;top:-4px;bottom:-4px;width:2px;background:#fa4b37}
+.vB .b-day-lane b:before{content:"";position:absolute;left:-3px;top:-2px;width:8px;height:8px;border-radius:50%;background:inherit}
+.vB .b-day-item{height:83px;gap:15px}
+.vB .b-event-line{width:4px;height:44px;border-radius:4px;background:currentColor;opacity:.65}
+.vB .b-date-time{width:48px;display:flex;flex-direction:column;gap:4px;align-items:center;font-variant-numeric:tabular-nums}
+.vB .b-date-time b{font-size:15px;font-weight:600}
+.vB .b-slots{margin-top:31px}
+.vB .b-slots .b-section{margin-bottom:16px}
+.vB .b-slots .b-block{background:var(--soft);color:#5d6570}
+.vB .b-topic{display:flex;gap:11px;align-items:center;color:var(--muted);font-size:14px;margin:23px 0 16px}
+.vB .b-topic .b-symbol{width:48px;height:48px;border-radius:15px}
+.vB .b-date-edit{height:49px;color:#4e5662;font-size:16px;gap:7px}
+.vB .b-ruler{margin:16px 0 27px;background:#f6f7f9;border-radius:19px;padding:16px}
+.vB .b-ruler-axis{height:12px;margin:10px 0;background:repeating-linear-gradient(to right,#acb2bd 0 1px,transparent 1px calc(100% / 24)) 0 100%/100% 6px no-repeat,repeating-linear-gradient(to right,#9da4b0 0 1px,transparent 1px 25%);border-right:1px solid #9da4b0}
+.vB .b-ruler-lane{height:49px;background:white;border-radius:10px;position:relative}
+.vB .b-ruler-lane span{display:grid;place-items:center;position:absolute;top:0;bottom:0;border-radius:9px;border-left:3px solid currentColor}
+.vB .b-ruler-lane b{font-size:13px;white-space:nowrap;font-weight:570}
+.vB .b-ruler-lane .b-outside{position:absolute;left:calc(100% + 9px)}
+.vB .b-detail-copy{color:#383c44;font-size:18px;line-height:1.6;margin:5px 0 13px;overflow-wrap:anywhere}
+
+/* 说一句 */
+.vB .b-live{padding:70px 28px 0;min-height:267px}
+.vB .b-live span{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--muted)}
+.vB .b-live i{height:8px;width:8px;border-radius:50%;background:#ed4b33}
+.vB .b-live h1{font-size:31px;font-weight:625;line-height:1.45;letter-spacing:-.5px;margin:18px 0 0;overflow-wrap:anywhere}
+.vB .b-live h1:after{content:"";display:inline-block;width:2px;height:30px;vertical-align:-4px;background:#111}
+.vB .b-sound{height:158px;flex:none;margin:12px 17px 10px;border-radius:30px;display:flex;align-items:center;justify-content:center;gap:3px;background:#f5fba5}
+.vB .b-sound i{display:block;width:4px;background:#1d211d;border-radius:4px}
+.vB .b-live-actions{margin:auto 55px 0;justify-content:space-between}
+.vB .b-round{width:54px;height:54px;background:var(--soft)}
+.vB .b-stop{width:83px;height:83px;border-radius:50%;background:var(--ink);color:#fff;box-shadow:0 0 0 6px #fff,0 0 0 8px #e6e8eb}
+.vB .b-stop svg{fill:currentColor}
+.vB .b-live-foot{font-size:14px;color:var(--muted);text-align:center;margin:32px 0 24px}
+.vB .b-quote{padding:17px;border-radius:17px;display:flex;align-items:flex-start;gap:11px;background:var(--soft);color:#424650;font-size:15px;line-height:1.6;margin:3px 0 30px;overflow-wrap:anywhere}
+.vB .b-quote svg{margin-top:2px}
+.vB .b-quote p,.vB .b-memo span{text-wrap:balance}
+.vB .b-review{min-height:82px}
+.vB .b-review.b-off .b-words{text-decoration:line-through;color:var(--muted)}
+
+/* 排程、专注和休息 */
+.vB .b-change-title{display:flex;gap:9px;align-items:center;font-size:17px;margin:17px 0 16px}
+.vB .b-change{font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:26px;height:72px;padding:0 18px;border-radius:16px;margin:9px 0}
+.vB .b-change span{font-size:14px;font-weight:570}
+.vB .b-change b{font-size:25px;font-weight:620;letter-spacing:-.8px}
+.vB .b-change del{font-size:20px;text-decoration-thickness:1px}
+.vB .b-old{background:var(--soft);color:var(--muted)}
+.vB .b-new{background:#f5fba5;color:#232608}
+.vB .b-focus-intro{display:flex;align-items:center;justify-content:center;gap:11px;margin:50px 18px 9px}
+.vB .b-focus-intro h1{font-size:22px;font-weight:635;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vB .b-face,.vB .b-rest{width:310px;height:310px;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;flex:none;margin:48px auto 39px;gap:4px;isolation:isolate}
+.vB .b-face:before{content:"";position:absolute;inset:0;border-radius:50%;background:var(--soft);z-index:-1}
+.vB .b-face:after{content:"";position:absolute;inset:11px;border-radius:50%;background:var(--paper);z-index:-1}
+.vB .b-face strong,.vB .b-breathe strong{font:550 61px/1.23 "Helvetica Neue",sans-serif;letter-spacing:-2.45px;font-variant-numeric:tabular-nums}
+.vB .b-face span,.vB .b-face small,.vB .b-breathe small{color:var(--muted);font-size:14px}
+.vB .b-ticks{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.vB .b-ticks i{position:absolute;height:7px;width:1.5px;background:#bdc1c9;border-radius:5px}
+.vB .b-ticks .b-long{height:14px;width:2px;background:var(--ink)}
+.vB .b-ticks:before{content:"";width:15px;height:15px;border-radius:50%;position:absolute;top:-2px;background:#15171c;box-shadow:0 0 0 5px #f5fba5}
+.vB .b-prompt{margin:0 20px;color:var(--muted);font-size:15px;text-align:center}
+.vB .b-rest{margin:32px auto 13px}
+.vB .b-petals{position:absolute;inset:0;display:grid;place-items:center}
+.vB .b-petals i{position:absolute;width:74%;height:96%;border-radius:100%;border:1.5px solid #53b28c;background:#95e4cb18}
+.vB .b-breathe{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;border-radius:50%;position:relative;background:#fff;width:199px;height:199px;color:#153f34}
+.vB .b-breathe strong{font-size:49px}
+.vB .b-ease,.vB .b-ease-copy{text-align:center}
+.vB .b-ease{font-size:26px}
+.vB .b-ease-copy{margin:4px 0 0}
+@media(prefers-reduced-motion:no-preference){
+ .vB .b-petals{animation:b-breath 8s ease-in-out infinite}
+ @keyframes b-breath{50%{transform:scale(.92) rotate(10deg)}}
+ .vB .b-sound i{animation:b-pulse 1.3s ease-in-out alternate infinite}
+ @keyframes b-pulse{50%{transform:scaleY(.65)}}
+}
+
+/* 对话与记忆 */
+.vB .b-interview{margin:14px 0 24px;display:flex;align-items:center;gap:12px;padding:13px 15px 13px 9px;border-radius:17px;background:#f2f3f5;color:#555e6b}
+.vB .b-message{position:relative;border-radius:22px;background:#f5fba5;padding:24px 22px;margin-bottom:22px}
+.vB .b-message:after{content:"";position:absolute;bottom:-10px;left:22px;width:19px;height:20px;background:inherit;clip-path:polygon(0 0,0 100%,100% 0)}
+.vB .b-message h1{font-size:28px;line-height:1.32;font-weight:645;letter-spacing:-.55px;margin:13px 0}
+.vB .b-message p{font-size:15px;line-height:1.55;color:#4a4c27}
+.vB .b-insight{display:flex;align-items:flex-start;flex-direction:column;gap:7px;text-align:left;border-radius:20px;background:#f5fba5;padding:19px 21px;width:100%;margin:3px 0 16px}
+.vB .b-insight div{display:flex;gap:7px;align-items:center;width:100%;font-size:14px;font-weight:580}
+.vB .b-insight div svg:last-child{margin-left:auto}
+.vB .b-insight b{margin-top:15px;font-size:21px;line-height:1.4;letter-spacing:-.5px}
+.vB .b-insight span{color:#54572d;font-size:14px}
+.vB .b-memo{display:flex;width:100%;align-items:stretch;flex-direction:column;gap:5px;padding:13px 0;border-bottom:1px solid var(--rule);text-align:left}
+.vB .b-memo time{display:flex;align-items:center;justify-content:space-between}
+.vB .b-memo span{font-size:16px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}
+.vB [data-screen="settings"] .b-line{min-height:68px;padding:10px 0}
+.vB [data-screen="settings"] .b-section{margin:10px 0 0}
+

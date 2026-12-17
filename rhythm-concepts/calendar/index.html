@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rhythm · 日历视图</title>
+<link rel="stylesheet" href="calendar.css">
+<link rel="stylesheet" href="timeline.css">
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+<main id="rc-studio">
+ <header class="rc-desk">
+   <strong id="rc-logo"></strong>
+   <nav aria-label="选择日历外观"><button data-rc="compare" type="button">并排对比</button><button data-rc="theme:B" type="button">时序</button><button data-rc="theme:C" type="button">留白</button><button data-rc="theme:D" type="button">搭子</button></nav>
+   <button class="rc-orient" type="button" data-rc="rotate"></button>
+ </header>
+ <div class="rc-gallery">
+   <section data-card="B"><button data-rc="theme:B" class="rc-cap"><span>02</span>时序</button><div class="rc-board" data-board="B"></div></section>
+   <section data-card="C"><button data-rc="theme:C" class="rc-cap"><span>03</span>留白</button><div class="rc-board" data-board="C"></div></section>
+   <section data-card="D"><button data-rc="theme:D" class="rc-cap"><span>04</span>搭子</button><div class="rc-board" data-board="D"></div></section>
+ </div>
+ <div class="rc-captionbar"><div id="rc-state" aria-live="polite"></div><div class="rc-arrows"><button data-rc="move:-1" type="button" aria-label="向前翻"></button><button data-rc="move:1" type="button" aria-label="向后翻"></button></div><div id="rc-cue"></div></div>
+</main>
+<script src="assets.js"></script>
+<script src="examples.js"></script>
+<script src="calendar.js"></script>
+<script src="timeline.js"></script>
+<script src="interact.js"></script>
+<script src="viewer.js"></script>
+</body>
+</html>

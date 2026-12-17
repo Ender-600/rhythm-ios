@@ -1,0 +1,7 @@
+const fs=require('node:fs')
+const path=require('node:path')
+const read=f=>fs.readFileSync(path.join(__dirname,f),'utf8')
+const bundle=read('index.html').replace(/<link rel="stylesheet" href="(.*?)">/g,(_,f)=>`<style>\n${read(f)}\n</style>`).replace(/<script src="(.*?)"><\/script>/g,(_,f)=>`<script>\n${read(f)}\n</script>`)
+const out=path.resolve(__dirname,'../../output')
+fs.mkdirSync(out,{recursive:true})
+fs.writeFileSync(path.join(out,'Rhythm-Calendar.html'),bundle)

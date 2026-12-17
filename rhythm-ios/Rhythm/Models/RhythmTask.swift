@@ -9,6 +9,13 @@
 import Foundation
 import SwiftData
 
+/// Who owns a task's current time window.
+enum ScheduleSource: String, Codable {
+    case none   // No window assigned
+    case manual // Set by the user (pinned; the auto-planner never moves it)
+    case auto   // Set by the auto-planner (may be moved or cleared on replan)
+}
+
 @Model
 final class RhythmTask {
     // MARK: - Core Identity
@@ -24,6 +31,7 @@ final class RhythmTask {
     var windowEnd: Date?
     var deadline: Date? // Hard deadline if specified
     var bufferMinutes: Int // Extra time before/after
+    var scheduleSourceRaw: String = ScheduleSource.none.rawValue // ScheduleSource raw value; inline default enables lightweight migration
     
     // MARK: - Status & Priority
     
@@ -64,6 +72,15 @@ final class RhythmTask {
 
     var appleCalendarEventIdentifier: String?
     var appleCalendarSyncedAt: Date?
+
+    // Stored defaults keep pre-Buddy tasks readable during lightweight migration.
+    var buddyCategory: String = "工作"
+    var buddyLocation: String?
+    var buddyAllDay: Bool = false
+    var buddyCalendarEntry: Bool = false
+    var buddyInbox: Bool = false
+    /// A user-approved flexible time may be changed by another preview, never silently.
+    var buddyConfirmed: Bool = false
     
     // MARK: - Relationships
     
@@ -86,6 +103,16 @@ final class RhythmTask {
         get { TaskPriority(rawValue: priorityRaw) ?? .normal }
         set { priorityRaw = newValue.rawValue }
     }
+
+    var scheduleSource: ScheduleSource {
+        get {
+            let raw = ScheduleSource(rawValue: scheduleSourceRaw) ?? .none
+            // Windows that predate this field were all user/voice-set: treat as pinned.
+            if raw == .none && windowStart != nil { return .manual }
+            return raw
+        }
+        set { scheduleSourceRaw = newValue.rawValue }
+    }
     
     // MARK: - Initialization
     
@@ -104,6 +131,7 @@ final class RhythmTask {
         self.windowStart = windowStart
         self.windowEnd = windowEnd
         self.bufferMinutes = 15 // Default 15-minute buffer
+        self.scheduleSourceRaw = (windowStart != nil ? ScheduleSource.manual : ScheduleSource.none).rawValue
         self.statusRaw = TaskStatus.notStarted.rawValue
         self.priorityRaw = priority.rawValue
         self.prioritizationRank = nil
@@ -198,15 +226,19 @@ extension RhythmTask {
         scheduleChanges?.append(change)
         
         // Update window
+        let previousDuration = windowDuration
         windowStart = newStart
         if let end = newEnd {
             windowEnd = end
-        } else if let start = newStart, let duration = windowDuration {
+        } else if let start = newStart, let duration = previousDuration {
             windowEnd = start.addingTimeInterval(duration)
+        } else {
+            windowEnd = nil
         }
         
         snoozeCount += 1
         lastSnoozedAt = Date()
+        scheduleSource = .manual // Snoozing is explicit user intent; pin the new window
         markDirty()
     }
     

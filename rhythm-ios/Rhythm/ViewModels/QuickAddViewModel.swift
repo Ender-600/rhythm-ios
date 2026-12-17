@@ -75,6 +75,7 @@ final class QuickAddViewModel {
     private let eventLogService: EventLogService
     private let notificationScheduler: NotificationScheduler
     private let calendarService: CalendarService?
+    private let autoPlanService: AutoPlanService?
     private var modelContext: ModelContext?
     
     // MARK: - Types
@@ -116,13 +117,15 @@ final class QuickAddViewModel {
         eventLogService: EventLogService,
         notificationScheduler: NotificationScheduler,
         calendarService: CalendarService? = nil,
-        llmService: LLMService? = nil
+        llmService: LLMService? = nil,
+        autoPlanService: AutoPlanService? = nil
     ) {
         self.speechService = speechService
         self.llmService = llmService ?? LLMService()
         self.eventLogService = eventLogService
         self.notificationScheduler = notificationScheduler
         self.calendarService = calendarService
+        self.autoPlanService = autoPlanService
     }
     
     func configure(with modelContext: ModelContext) {
@@ -524,6 +527,12 @@ final class QuickAddViewModel {
         if let deadline = deadline {
             task.deadline = deadline
         }
+
+        // Flexible LLM windows ("tonight-ish") stay movable by the auto-planner;
+        // user-picked or exact times are pinned.
+        if task.windowStart != nil {
+            task.scheduleSource = (scheduleWindow?.isFlexible == true) ? .auto : .manual
+        }
         
         // Create and link utterance
         let utterance = Utterance(
@@ -548,8 +557,9 @@ final class QuickAddViewModel {
             await notificationScheduler.scheduleWindowEnd(for: task)
 
             addToAppleCalendarIfNeeded(task, context: context)
-            
+
             savedTasks.append(task)
+            autoPlanService?.requestReplan()
         } catch {
             saveError = "Couldn't save: \(error.localizedDescription)"
         }
@@ -640,15 +650,17 @@ final class QuickAddViewModel {
                let newSchedule = params.newSchedule {
                 task.windowStart = newSchedule.start
                 task.windowEnd = newSchedule.end
+                task.scheduleSource = .manual // Explicit voice reschedule pins the window
                 eventLogService.logTaskRescheduled(task)
             }
         }
 
         updateAppleCalendarIfNeeded(for: task, context: context)
-        
+
         do {
             try context.save()
             updatedTasks.append(task)
+            autoPlanService?.requestReplan()
         } catch {
             saveError = "Couldn't update: \(error.localizedDescription)"
         }
@@ -731,7 +743,8 @@ final class QuickAddViewModel {
         
         do {
             try context.save()
-            
+            autoPlanService?.requestReplan()
+
             updatedTasks = matchedTasks
             completionMessage = "\(action.pastTenseDescription.capitalized) \(successCount) task\(successCount > 1 ? "s" : "")"
             flowState = .completed

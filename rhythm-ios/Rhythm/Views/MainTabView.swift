@@ -1,178 +1,69 @@
-//
-//  MainTabView.swift
-//  Rhythm
-//
-//  Main tab navigation for the app
-//  Quick Add is the center tab with prominent styling
-//
-
 import SwiftUI
 
+/// The companion is the home screen. Pushed views share the session and its calendar selection.
 struct MainTabView: View {
-    @Environment(\.modelContext) private var modelContext
-    
-    // Services (injected from app)
-    let speechService: SpeechService
-    let eventLogService: EventLogService
-    let notificationScheduler: NotificationScheduler
-    let authService: AuthService
-    let calendarService: CalendarService
-    let syncService: SyncService
-    
-    // State
-    @State private var selectedTab: Tab = .plan
-    @State private var quickAddViewModel: QuickAddViewModel?
-    @State private var planViewModel: PlanViewModel?
-    @State private var tasksViewModel: TasksViewModel?
-    
-    enum Tab: String, CaseIterable {
-        case plan = "Plan"
-        case tasks = "Tasks"
-        case quickAdd = "Add"
-        case memory = "Memory"
-        case settings = "Settings"
-        
-        var icon: String {
-            switch self {
-            case .plan: return "calendar"
-            case .tasks: return "checklist"
-            case .quickAdd: return "mic.fill"
-            case .memory: return "brain.head.profile"
-            case .settings: return "gear"
-            }
-        }
-        
-        var selectedIcon: String {
-            switch self {
-            case .plan: return "calendar"
-            case .tasks: return "checklist"
-            case .quickAdd: return "mic.fill"
-            case .memory: return "brain.head.profile"
-            case .settings: return "gear"
-            }
-        }
-    }
-    
+    @Environment(BuddyStore.self) private var store
+    @Environment(\.scenePhase) private var scenePhase
+
     var body: some View {
-        TabView(selection: $selectedTab) {
-            // Plan tab
-            if let planVM = planViewModel {
-                PlanView(viewModel: planVM)
-                    .tabItem {
-                        Label(Tab.plan.rawValue, systemImage: Tab.plan.icon)
-                    }
-                    .tag(Tab.plan)
+        @Bindable var store = store
+        NavigationStack(path: $store.path) {
+            Group {
+                if store.onboarded { BuddyHome() }
+                else { BuddyWelcome() }
             }
-            
-            // Tasks tab
-            if let tasksVM = tasksViewModel {
-                TasksView(viewModel: tasksVM)
-                    .tabItem {
-                        Label(Tab.tasks.rawValue, systemImage: Tab.tasks.icon)
-                    }
-                    .tag(Tab.tasks)
+            .buddyPage()
+            .navigationDestination(for: BuddyRoute.self) { route in
+                destination(route).buddyPage()
             }
-            
-            // Quick Add tab (center, prominent)
-            if let quickAddVM = quickAddViewModel {
-                QuickAddView(viewModel: quickAddVM)
-                    .tabItem {
-                        Label(Tab.quickAdd.rawValue, systemImage: Tab.quickAdd.icon)
-                    }
-                    .tag(Tab.quickAdd)
-            }
-            
-            // Memory tab
-            MemoryView()
-                .tabItem {
-                    Label(Tab.memory.rawValue, systemImage: Tab.memory.icon)
-                }
-                .tag(Tab.memory)
-            
-            // Settings tab
-            SettingsView(
-                authService: authService,
-                syncService: syncService,
-                calendarService: calendarService
-            )
-                .tabItem {
-                    Label(Tab.settings.rawValue, systemImage: Tab.settings.icon)
-                }
-                .tag(Tab.settings)
         }
-        .tint(.rhythmSignal)
-        .onAppear {
-            setupViewModels()
-            
-            // Log app open
-            eventLogService.logAppOpened()
+        .preferredColorScheme(.light)
+        .tint(BuddyStyle.ink)
+        .buttonStyle(.plain)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { store.refreshPermissions() }
+        }
+        .overlay(alignment: .bottom) {
+            if let message = store.message {
+                HStack(spacing: 12) {
+                    Text(message).font(.subheadline.weight(.medium))
+                    Spacer(minLength: 4)
+                    if let undo = store.undoDeletion {
+                        Button("撤销", action: undo).fontWeight(.bold).foregroundStyle(BuddyStyle.lemon)
+                    } else {
+                        Button { store.clearMessage() } label: {
+                            Image(systemName: "xmark").frame(width: 38, height: 44)
+                        }.accessibilityLabel("关闭提示")
+                    }
+                }.foregroundStyle(.white).padding(.horizontal, 16).frame(minHeight: 54)
+                    .background(BuddyStyle.ink, in: RoundedRectangle(cornerRadius: 20))
+                    .padding(.horizontal, 18).padding(.bottom, 8)
+                    .accessibilityElement(children: .contain)
+            }
         }
     }
 
-    private func setupViewModels() {
-        // Quick Add
-        if quickAddViewModel == nil {
-            let vm = QuickAddViewModel(
-                speechService: speechService,
-                eventLogService: eventLogService,
-                notificationScheduler: notificationScheduler,
-                calendarService: calendarService
-            )
-            vm.configure(with: modelContext)
-            quickAddViewModel = vm
-        }
-        
-        // Plan
-        if planViewModel == nil {
-            let vm = PlanViewModel(
-                notificationScheduler: notificationScheduler,
-                eventLogService: eventLogService,
-                calendarService: calendarService
-            )
-            vm.configure(with: modelContext)
-            planViewModel = vm
-        }
-        
-        // Tasks
-        if tasksViewModel == nil {
-            let vm = TasksViewModel(
-                eventLogService: eventLogService,
-                notificationScheduler: notificationScheduler
-            )
-            vm.configure(with: modelContext)
-            tasksViewModel = vm
-        }
-        
-        // Configure services that need model context
-        eventLogService.configure(with: modelContext)
-        syncService.configure(with: modelContext)
-    }
-    
-    // MARK: - Public Methods for Deep Linking
-    
-    func openQuickAdd() {
-        selectedTab = .quickAdd
-    }
-    
-    func startVoiceCapture() {
-        selectedTab = .quickAdd
-        Task {
-            try? await Task.sleep(nanoseconds: 300_000_000) // 0.3s delay for view to appear
-            await quickAddViewModel?.startRecording()
+    @ViewBuilder private func destination(_ route: BuddyRoute) -> some View {
+        switch route {
+        case .welcome: BuddyWelcome()
+        case .permissions: BuddyPermissions()
+        case .empty: BuddyEmpty()
+        case .calendar: BuddyCalendarView()
+        case .capture(let voice): BuddyCaptureView(voice: voice)
+        case .chat(let id, let positive): BuddyChat(taskID: id, positive: positive)
+        case .note(let id, let input): BuddyNoteEditor(taskID: id, noteID: nil, input: input)
+        case .rewrite(let id): BuddyNoteEditor(taskID: nil, noteID: id)
+        case .saved(let id): BuddySaved(noteID: id)
+        case .memory: BuddyMemory()
+        case .insight(let id): BuddyInsight(noteID: id)
+        case .search: BuddySearch()
+        case .settings: BuddySettings()
+        case .privacy: BuddyPrivacy()
+        case .reminders: BuddyReminders()
+        case .hours: BuddyHours()
+        case .account: BuddyAccount()
+        case .inbox, .detail, .edit, .snooze, .proposal, .focus, .rest:
+            buddyTaskDestination(route)
         }
     }
-}
-
-// MARK: - Preview
-
-#Preview {
-    let auth = AuthService()
-    MainTabView(
-        speechService: SpeechService(),
-        eventLogService: EventLogService(),
-        notificationScheduler: NotificationScheduler(),
-        authService: auth,
-        calendarService: CalendarService(),
-        syncService: SyncService(authService: auth)
-    )
 }

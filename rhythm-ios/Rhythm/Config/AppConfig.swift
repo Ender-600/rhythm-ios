@@ -58,7 +58,24 @@ enum AppConfig {
     
     /// Default buffer minutes before/after windows
     static let defaultBufferMinutes = 15
-    
+
+    // MARK: - Auto-Plan Configuration
+
+    /// Earliest hour of the day the auto-planner schedules into
+    static let planningDayStartHour = 8
+
+    /// Latest hour of the day the auto-planner schedules up to
+    static let planningDayEndHour = 22
+
+    /// How many days ahead the auto-planner fills
+    static let autoPlanHorizonDays = 7
+
+    /// Estimated duration used when a task has no estimate
+    static let autoPlanDefaultEstimatedMinutes = 30
+
+    /// Debounce interval for coalescing replan requests
+    static let autoPlanDebounceMilliseconds: UInt64 = 300
+
     // MARK: - Notification Configuration
     
     /// Default morning preview notification hour

@@ -104,6 +104,9 @@ struct CreateTaskIntent: Codable {
     
     /// Confidence score (0-1)
     let confidence: Double
+
+    /// An estimated duration can be given even when no start time was requested.
+    var durationMinutes: Int? = nil
     
     /// Whether the intent has minimum required info
     var isValid: Bool {
@@ -256,11 +259,13 @@ struct LLMIntentResponse: Codable {
     
     /// Overall confidence
     let confidence: Double
+    var source: String? = nil
     
     enum CodingKeys: String, CodingKey {
         case createTasks = "create_tasks"
         case updateTasks = "update_tasks"
         case confidence
+        case source
     }
     
     // Legacy single-intent support
@@ -354,13 +359,13 @@ extension LLMIntentResponse {
             for data in createTasks {
                 // Parse schedule window
                 var scheduleWindow: ScheduleWindow? = nil
-                if let desc = data.scheduleDescription {
+                if data.scheduleDescription != nil || data.scheduleStart != nil || data.scheduleEnd != nil {
                     let startDate = parseISODate(data.scheduleStart)
                     let endDate = parseISODate(data.scheduleEnd)
                     scheduleWindow = ScheduleWindow(
                         start: startDate,
                         end: endDate,
-                        label: desc,
+                        label: data.scheduleDescription ?? "",
                         isFlexible: data.isFlexible ?? false
                     )
                 }
@@ -406,19 +411,19 @@ extension LLMIntentResponse {
                 var parameters: ActionParameters? = nil
                 if action == .snooze || action == .reschedule {
                     var newSchedule: ScheduleWindow? = nil
-                    if let desc = data.newScheduleDescription {
+                    if data.newScheduleDescription != nil || data.newScheduleStart != nil || data.newScheduleEnd != nil {
                         let startDate = parseISODate(data.newScheduleStart)
                         let endDate = parseISODate(data.newScheduleEnd)
                         newSchedule = ScheduleWindow(
                             start: startDate,
                             end: endDate,
-                            label: desc,
+                            label: data.newScheduleDescription ?? "",
                             isFlexible: false
                         )
                     }
                     
                     let snoozeUntil = parseISODate(data.snoozeUntil)
-                    let snoozeDuration = data.snoozeDuration.map { TimeInterval($0 * 60) }
+                    let snoozeDuration = data.snoozeDuration.map { TimeInterval($0) * 60 }
                     
                     parameters = ActionParameters(
                         snoozeDuration: snoozeDuration,

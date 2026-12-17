@@ -1,0 +1,25 @@
+*{box-sizing:border-box}
+body{margin:0;background:#f4f5f7;color:#191c22;font:400 15px/1.4 -apple-system,BlinkMacSystemFont,"Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+h1,h2,h3,h4,p,figure,small,ol,ul{margin:0}button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;border:0;padding:0;margin:0;min-width:0;display:inline-flex;align-items:center;justify-content:center;gap:6px;background:none;letter-spacing:inherit;flex-shrink:0;text-align:center;line-height:1.4;-webkit-tap-highlight-color:transparent}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #609aff;outline-offset:1px}
+svg{display:block;flex-shrink:0}.ri{display:inline-block;vertical-align:middle}.contour,svg[viewBox="0 0 192 168"]{width:100%;height:auto}
+button:active{opacity:.68}b,strong,h1,h2,h3{font-weight:600}
+[hidden]{display:none!important}
+.vB{--paper:#fff;--ink:#16191d;--accent:#191b20;--on:#fff;--muted:#656b77;--soft:#f2f4f7;--surface:#fff;--rule:#e3e7ec;--flair:#f5fba5;--hot:#e24832;--secondary:#1848a3;--radius:17px}
+.vC{--paper:#0a1013;--ink:#f3faf6;--accent:#a4f6dc;--on:#0c2622;--muted:#a4b5b7;--soft:#202e33;--surface:#162126;--rule:#28353a;--flair:#193930;--hot:#ff9e8b;--secondary:#9eebd7;--radius:24px;color-scheme:dark}
+.vD{--paper:#e5defb;--ink:#211c30;--accent:#211c30;--on:#fff;--muted:#655e76;--soft:#f3efff;--surface:#fff;--rule:#dbd2ef;--flair:#fff5c3;--hot:#d93413;--secondary:#6041b0;--radius:27px}
+.phone{position:relative;width:390px;height:820px;overflow:hidden;isolation:isolate;border-radius:42px;background:var(--paper);color:var(--ink);font-size:16px;text-align:left;letter-spacing:normal;box-shadow:0 1px 2px #18243a0a,0 12px 36px -14px #18243a29,0 0 0 1px #18243a0f;flex-shrink:0}
+.phone *{scrollbar-width:none}
+.phone ::-webkit-scrollbar{display:none}
+.rs-status{height:46px;padding:3px 29px 0 34px;display:flex;align-items:center;justify-content:space-between;font-size:16px;letter-spacing:-.45px;font-weight:630;pointer-events:none}
+.phone:after{content:"";position:absolute;bottom:9px;left:50%;margin-left:-62px;width:124px;height:4.5px;background:currentColor;border-radius:8px;pointer-events:none}
+.display{width:100%;height:744px;position:relative;display:flex;flex-direction:column;overflow:auto;scrollbar-width:none}
+.phone button{transition:opacity .16s}.phone .notify{position:absolute;z-index:8;inset:auto 18px 31px;min-height:52px;padding:12px 18px;border-radius:18px;background:var(--ink);color:var(--paper);font-size:14px;font-weight:540;display:flex;align-items:center;justify-content:space-between;gap:12px;box-shadow:0 5px 20px #12141a29}
+.phone .notify button{font-size:14px;font-weight:650;padding-inline:8px}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media screen and (prefers-reduced-motion:no-preference){
+ .phone:not([inert]) .c-focused .contour{animation:soft-ring 8s ease-in-out infinite}
+ @keyframes soft-ring{50%{transform:rotate(8deg) scale(.94)}}
+ .phone:not([inert]) .display[data-screen=plan] .b-change,.phone:not([inert]) .d-chat .d-msg{animation:rise-gently .28s ease-out}
+ @keyframes rise-gently{from{transform:translateY(8px);opacity:.35}}
+}

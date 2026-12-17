@@ -18,6 +18,7 @@ final class SpeechService: @unchecked Sendable {
     private(set) var transcript = ""
     private(set) var partialTranscript = ""
     private(set) var recordingDuration: TimeInterval = 0
+    private(set) var audioLevel: Float = 0
     private(set) var error: SpeechError?
     private(set) var permissionStatus: PermissionStatus = .unknown
     
@@ -30,6 +31,8 @@ final class SpeechService: @unchecked Sendable {
     
     private var recordingStartTime: Date?
     private var durationTimer: Timer?
+    private var sessionID: UUID?
+    private var hasInputTap = false
     
     // MARK: - Types
     
@@ -157,7 +160,8 @@ final class SpeechService: @unchecked Sendable {
             permissionStatus = .denied
             return false
         }
-        
+
+        guard !Task.isCancelled else { return false }
         // Request microphone
         let micGranted = await AVAudioApplication.requestRecordPermission()
         
@@ -173,18 +177,28 @@ final class SpeechService: @unchecked Sendable {
     // MARK: - Recording Control
     
     @MainActor
-    func startRecording() async {
+    func startRecording(locale: Locale? = nil) async {
+        guard !isRecording else { return }
+        let id = UUID()
+        sessionID = id
+        await checkPermissions()
+        guard sessionID == id, !Task.isCancelled else { return }
         // Check and request permission if needed
         if !permissionStatus.canRecord {
             if permissionStatus == .notDetermined {
                 _ = await requestPermissions()
             }
+            guard sessionID == id, !Task.isCancelled else { return }
             guard permissionStatus.canRecord else {
                 error = .noPermission
                 return
             }
         }
-        
+        guard sessionID == id, !Task.isCancelled else { return }
+        let requestedLocale = locale ?? AppConfig.speechLocale
+        if requestedLocale != speechRecognizer?.locale {
+            speechRecognizer = SFSpeechRecognizer(locale: requestedLocale)
+        }
         guard let recognizer = speechRecognizer, recognizer.isAvailable else {
             error = .recognizerUnavailable
             return
@@ -197,24 +211,47 @@ final class SpeechService: @unchecked Sendable {
         recordingDuration = 0
         
         do {
-            try await setupAudioSession()
-            try startAudioEngine()
+            try setupAudioSession()
+            try startAudioEngine(session: id)
             isRecording = true
             recordingStartTime = Date()
             startDurationTimer()
         } catch let err as SpeechError {
+            cancelRecording()
             error = err
         } catch {
+            cancelRecording()
             self.error = .recordingFailed(error.localizedDescription)
         }
     }
     
+    /// End the audio first. The recognizer may need another moment to return
+    /// the last few words. A partial transcript remains usable if it times out.
+    @MainActor
+    func finishTranscription() async {
+        guard let session = sessionID, isRecording else { return }
+        stopDurationTimer()
+        detachInput(keepRecognition: true)
+        if let start = recordingStartTime {
+            recordingDuration = Date().timeIntervalSince(start)
+            recordingStartTime = nil
+        }
+        recognitionRequest?.endAudio()
+        recognitionRequest = nil
+        try? AVAudioSession.sharedInstance().setActive(false)
+        for _ in 0..<24 {
+            guard sessionID == session, !Task.isCancelled else { return }
+            if !transcript.isEmpty || error != nil { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard sessionID == session else { return }
+        stopRecording()
+    }
+
     @MainActor
     func stopRecording() {
         stopDurationTimer()
-        
-        audioEngine?.stop()
-        audioEngine?.inputNode.removeTap(onBus: 0)
+        detachInput()
         recognitionRequest?.endAudio()
         
         // Calculate final duration
@@ -243,9 +280,7 @@ final class SpeechService: @unchecked Sendable {
     @MainActor
     func cancelRecording() {
         stopDurationTimer()
-        
-        audioEngine?.stop()
-        audioEngine?.inputNode.removeTap(onBus: 0)
+        detachInput()
         recognitionTask?.cancel()
         
         transcript = ""
@@ -263,7 +298,17 @@ final class SpeechService: @unchecked Sendable {
     
     // MARK: - Private Helpers
     
-    private func setupAudioSession() async throws {
+    private func detachInput(keepRecognition: Bool = false) {
+        if !keepRecognition { sessionID = nil }
+        audioLevel = 0
+        audioEngine?.stop()
+        if hasInputTap {
+            audioEngine?.inputNode.removeTap(onBus: 0)
+            hasInputTap = false
+        }
+    }
+
+    private func setupAudioSession() throws {
         let audioSession = AVAudioSession.sharedInstance()
         
         do {
@@ -274,7 +319,7 @@ final class SpeechService: @unchecked Sendable {
         }
     }
     
-    private func startAudioEngine() throws {
+    private func startAudioEngine(session id: UUID) throws {
         audioEngine = AVAudioEngine()
         
         guard let audioEngine = audioEngine else {
@@ -293,9 +338,23 @@ final class SpeechService: @unchecked Sendable {
         let inputNode = audioEngine.inputNode
         let recordingFormat = inputNode.outputFormat(forBus: 0)
         
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { [weak self] buffer, _ in
-            self?.recognitionRequest?.append(buffer)
+        guard recordingFormat.channelCount > 0, recordingFormat.sampleRate > 0 else {
+            throw SpeechError.recordingFailed("No audio input")
         }
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { @Sendable [weak self] buffer, _ in
+            recognitionRequest.append(buffer)
+            guard let self, let samples = buffer.floatChannelData?[0] else { return }
+            var peak: Float = 0
+            for i in stride(from: 0, to: Int(buffer.frameLength), by: 8) {
+                peak = max(peak, abs(samples[i]))
+            }
+            let level = min(1, sqrt(peak * 3))
+            Task { @MainActor in
+                guard self.sessionID == id else { return }
+                self.audioLevel = level
+            }
+        }
+        hasInputTap = true
         
         audioEngine.prepare()
         
@@ -306,21 +365,22 @@ final class SpeechService: @unchecked Sendable {
         }
         
         // Start recognition
-        recognitionTask = speechRecognizer?.recognitionTask(with: recognitionRequest) { [weak self] result, error in
+        recognitionTask = speechRecognizer?.recognitionTask(with: recognitionRequest) { @Sendable [weak self] result, error in
+            guard let self else { return }
+            let text = result?.bestTranscription.formattedString
+            let isFinal = result?.isFinal == true
             Task { @MainActor in
-                if let result = result {
-                    self?.partialTranscript = result.bestTranscription.formattedString
-                    
-                    if result.isFinal {
-                        self?.transcript = result.bestTranscription.formattedString
-                    }
+                guard self.sessionID == id else { return }
+                if let text {
+                    self.partialTranscript = text
+                    if isFinal { self.transcript = text }
                 }
                 
                 if let error = error {
                     // Don't report cancellation errors
                     let nsError = error as NSError
                     if nsError.domain != "kAFAssistantErrorDomain" || nsError.code != 216 {
-                        self?.error = .recognitionFailed(error.localizedDescription)
+                        self.error = .recognitionFailed(error.localizedDescription)
                     }
                 }
             }
@@ -329,13 +389,14 @@ final class SpeechService: @unchecked Sendable {
     
     private func startDurationTimer() {
         durationTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            guard let self else { return }
             Task { @MainActor in
-                if let start = self?.recordingStartTime {
-                    self?.recordingDuration = Date().timeIntervalSince(start)
+                if let start = self.recordingStartTime {
+                    self.recordingDuration = Date().timeIntervalSince(start)
                     
                     // Auto-stop at max duration
-                    if let duration = self?.recordingDuration, duration >= AppConfig.maxRecordingDuration {
-                        self?.stopRecording()
+                    if self.recordingDuration >= AppConfig.maxRecordingDuration {
+                        self.stopRecording()
                     }
                 }
             }

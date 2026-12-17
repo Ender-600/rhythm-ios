@@ -68,10 +68,16 @@ struct TimeWindowTests {
         }
     }
     
-    @Test("Custom snooze returns nil")
-    func snoozeCustomReturnsNil() {
-        let result = SnoozeOption.custom.calculateNewTime()
-        #expect(result == nil)
+    @Test("Custom snooze adds the given minutes")
+    func snoozeCustomAddsMinutes() {
+        let now = Date()
+        let result = SnoozeOption.custom(45).calculateNewTime(from: now)
+
+        #expect(result != nil)
+        if let newTime = result {
+            let diff = newTime.timeIntervalSince(now)
+            #expect(abs(diff - 2700) < 60) // 45 minutes
+        }
     }
     
     @Test("Task is in window when time is between start and end")
@@ -252,15 +258,15 @@ struct PriorityTests {
     
     @Test("Priority sort order is correct")
     func prioritySortOrder() {
-        #expect(TaskPriority.must.sortOrder < TaskPriority.should.sortOrder)
-        #expect(TaskPriority.should.sortOrder < TaskPriority.could.sortOrder)
+        #expect(TaskPriority.urgent.sortOrder < TaskPriority.normal.sortOrder)
+        #expect(TaskPriority.normal.sortOrder < TaskPriority.low.sortOrder)
     }
-    
+
     @Test("Priority has display name")
     func priorityDisplayName() {
-        #expect(TaskPriority.must.displayName == "Must do")
-        #expect(TaskPriority.should.displayName == "Should do")
-        #expect(TaskPriority.could.displayName == "Could do")
+        #expect(TaskPriority.urgent.displayName == "Urgent")
+        #expect(TaskPriority.normal.displayName == "Normal")
+        #expect(TaskPriority.low.displayName == "Low")
     }
 }
 
@@ -303,30 +309,6 @@ struct DateExtensionTests {
         
         let diff = later.timeIntervalSince(now)
         #expect(abs(diff - 1800) < 1)
-    }
-}
-
-// MARK: - Plan Signal Tests
-
-@Suite("Plan Signal Tests")
-struct PlanSignalTests {
-    
-    @Test("Signal type affects schedule flag")
-    func signalTypeAffectsSchedule() {
-        let timeSignal = PlanSignal(rawText: "tonight", signalType: .timeRelative)
-        #expect(timeSignal.affectsSchedule == true)
-        
-        let prioritySignal = PlanSignal(rawText: "important", signalType: .priority)
-        #expect(prioritySignal.affectsSchedule == false)
-    }
-    
-    @Test("Confidence is clamped to 0-1")
-    func confidenceClamped() {
-        let highConfidence = PlanSignal(rawText: "test", signalType: .unknown, confidence: 1.5)
-        #expect(highConfidence.confidence == 1.0)
-        
-        let lowConfidence = PlanSignal(rawText: "test", signalType: .unknown, confidence: -0.5)
-        #expect(lowConfidence.confidence == 0.0)
     }
 }
 
