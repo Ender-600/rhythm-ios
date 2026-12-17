@@ -78,7 +78,7 @@ flowchart TD
 
 **「今晚看书」为什么需要重新设计？** 早期 Quick Add 把「今晚」交给可移动的自动任务，引擎拿不到原始允许范围，可能改排到上午。当前 Buddy 已加保护。以「今晚看书半小时」为例，中文本地规则会生成 19:00–19:30 的草稿，确认后标为 `.auto + buddyConfirmed`，后台不会把它挪到上午。明确指定的时间通常是 `.manual`，未给时间则进 `buddyInbox`。
 
-剩下的问题是**如何让任务只在今晚的范围内灵活移动**。当前草稿有起止时间时，会把两者之差当作时长。若服务返回宽泛的 19:00–22:00，这个区间可能被理解为要读 180 分钟。[第 6 节](#6-autoplan)把允许范围、所需时长、实际时段和改动权限分开。
+剩下的问题是**如何让任务只在今晚的范围内灵活移动**。新版 [意图模型](../rhythm-ios/Rhythm/Models/VoiceIntent.swift) 分开接收 `time_kind`、`allowed_windows`、`duration_minutes` 和硬截止标志。SwiftData 保存允许范围和时长来源，旧任务保留原估时及软截止。中文本地规则也保留早、午、晚等范围。旧服务返回的宽泛灵活区间按可选范围处理，避免把 19:00–22:00 算成 180 分钟的工作量。见[兼容性测试](../rhythm-ios/RhythmTests/TimeIntentTests.swift)。[第 6 节](#6-autoplan)把允许范围、所需时长、实际时段和改动权限分开。
 
 ### 2.3 搭子已经记得什么
 
@@ -210,7 +210,7 @@ flowchart TD
 | `movePolicy` | `fixed`、`proposeOnly`、`automatic` | 分别表示手动固定、可预览调整、已授权自动移动。主动放入待安排的任务另行排除 |
 | `deadline`、`deadlinePolicy` | 今天 21:00 前必须结束 | 区分硬截止和期望时间。硬截止不自动越过，软截止有风险时明示 |
 
-**解析契约要一起变。** 建议在 FastAPI 创建和改期结果中增补可选的 `allowed_windows`、`duration_minutes` 和 `time_kind`，由 iOS 本地解析器生成同义字段。精确预约才用起止差表示时长。旧响应语义不明时保留原草稿让用户核对，不能从 `is_flexible` 推导出自动改期授权。
+**解析契约。** iOS 创建和改期结果支持可选的 `allowed_windows`、`duration_minutes` 和 `time_kind`，由 iOS 本地解析器生成同义字段。精确预约才用起止差表示时长。旧响应语义不明时保留原草稿让用户核对，不能从 `is_flexible` 推导出自动改期授权。
 
 ### 6.2 重新走一遍「今晚看书」
 

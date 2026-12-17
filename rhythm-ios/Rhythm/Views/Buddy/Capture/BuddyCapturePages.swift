@@ -227,6 +227,9 @@ struct BuddyCorrectPage: View {
                     length
                 }
             } else { length }
+            if edited.action == nil {
+                Toggle("标记为面试", isOn: $edited.isInterview).tint(BuddyStyle.ink).padding(.horizontal, 10)
+            }
             Text("原话").font(.subheadline.weight(.semibold)).foregroundStyle(BuddyStyle.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
             BuddyCaptureQuote(text: text)
@@ -241,7 +244,12 @@ struct BuddyCorrectPage: View {
                     return
                 }
                 edited.title = title
-                if edited.start != start { edited.flexible = false }
+                if edited.start != start || !scheduled {
+                    edited.flexible = false
+                    edited.allowedWindows = []
+                }
+                if minutes != edited.minutes { edited.durationIsExplicit = true }
+                edited.planningMessage = nil
                 edited.start = scheduled ? start : nil
                 edited.minutes = minutes
                 edited.enabled = true

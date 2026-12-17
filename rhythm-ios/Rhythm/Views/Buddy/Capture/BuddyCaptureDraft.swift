@@ -11,6 +11,11 @@ struct BuddyCaptureDraft: Identifiable {
     var flexible = false
     var note: String?
     var deadline: Date?
+    var deadlineIsHard = false
+    var durationIsExplicit = false
+    var allowedWindows: [DateInterval] = []
+    var isInterview = false
+    var planningMessage: String?
     var enabled = true
     var intent: UpdateTaskIntent?
     var targetID: UUID?
@@ -52,15 +57,19 @@ struct BuddyCaptureDraft: Identifiable {
     init(create: CreateTaskIntent) {
         title = create.title.trimmingCharacters(in: .whitespacesAndNewlines)
         start = create.scheduleWindow?.start
-        if let start, let end = create.scheduleWindow?.end, end > start {
+        allowedWindows = create.scheduleWindow?.allowedWindows ?? []
+        durationIsExplicit = create.explicitDuration ?? (create.durationMinutes != nil || create.scheduleWindow?.end != nil)
+        if let estimate = create.durationMinutes { minutes = estimate }
+        else if allowedWindows.isEmpty, let start, let end = create.scheduleWindow?.end, end > start {
             minutes = max(1, Int((end.timeIntervalSince(start) / 60).rounded()))
         } else {
-            minutes = create.durationMinutes ?? AppConfig.autoPlanDefaultEstimatedMinutes
+            minutes = AppConfig.autoPlanDefaultEstimatedMinutes
         }
         priority = create.priority
         flexible = create.scheduleWindow?.isFlexible == true
         note = create.note
         deadline = create.deadline
+        deadlineIsHard = create.deadlineIsHard
     }
 
     init(update: UpdateTaskIntent) {
@@ -128,10 +137,18 @@ struct BuddyCaptureDraft: Identifiable {
         start = task.windowStart
         guard isMove else { return }
         let params = intent.parameters
+        allowedWindows = params?.newSchedule?.allowedWindows ?? task.allowedWindows
+        deadline = params?.deadline ?? task.deadline
+        deadlineIsHard = params?.deadline != nil ? params?.deadlineIsHard == true : task.deadlineIsHard
+        durationIsExplicit = task.durationIsExplicit
         let delay = params?.snoozeDuration ?? 900
         let anchor = task.windowStart.flatMap { $0 >= now ? $0 : nil } ?? BuddyAvailability.roundedUp(now)
         start = params?.newSchedule?.start ?? params?.snoozeUntil ?? anchor.addingTimeInterval(delay)
-        if let end = params?.newSchedule?.end, let start, end > start {
+        if let duration = params?.durationMinutes {
+            minutes = duration
+            durationIsExplicit = true
+        } else if let end = params?.newSchedule?.end, let start, end > start {
+            durationIsExplicit = true
             minutes = max(1, Int((end.timeIntervalSince(start) / 60).rounded()))
         }
     }
@@ -161,6 +178,10 @@ struct BuddyCaptureDraft: Identifiable {
         let task = RhythmTask(title: title, utteranceText: transcript, windowStart: start, windowEnd: end, priority: priority)
         task.estimatedMinutes = minutes
         task.deadline = deadline
+        task.allowedWindows = allowedWindows
+        task.deadlineIsHard = deadlineIsHard
+        task.durationIsExplicit = durationIsExplicit
+        task.isInterview = isInterview
         task.notes = note
         task.buddyInbox = start == nil
         if start != nil {
@@ -191,6 +212,10 @@ struct BuddyCaptureDraft: Identifiable {
                 task.windowStart = start
                 task.windowEnd = end
             }
+            task.allowedWindows = allowedWindows
+            task.deadline = deadline
+            task.deadlineIsHard = deadlineIsHard
+            task.durationIsExplicit = durationIsExplicit
             task.estimatedMinutes = minutes
             task.scheduleSource = .auto
             task.buddyConfirmed = true

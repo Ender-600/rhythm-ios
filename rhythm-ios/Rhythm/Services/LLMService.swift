@@ -117,7 +117,10 @@ final class LLMService {
         do {
             let response = try await callBackend(utterance: utterance, existingTasks: existingTasks)
             // The backend's unconfigured parser only knows broad day parts.
-            if response.source == "backend_fallback", let parsed = BuddyLocalParser.parse(utterance) {
+            if response.source == "backend_fallback",
+               !(response.createTasks ?? []).contains(where: { $0.deadline != nil }),
+               !(response.updateTasks ?? []).contains(where: { $0.deadline != nil }),
+               let parsed = BuddyLocalParser.parse(utterance) {
                 return parsed
             }
             return response.toVoiceIntentResult(rawUtterance: utterance)
@@ -353,27 +356,31 @@ final class LLMService {
         // Simple time pattern matching
         if lowercased.contains("tonight") || lowercased.contains("this evening") {
             var components = calendar.dateComponents([.year, .month, .day], from: now)
-            components.hour = 18
+            components.hour = 19
             components.minute = 0
             let start = calendar.date(from: components)
             
             components.hour = 22
             let end = calendar.date(from: components)
             
-            return ScheduleWindow(start: start, end: end, label: "This evening", isFlexible: true)
+            guard let start, let end else { return nil }
+            return ScheduleWindow(start: start, end: nil, label: "This evening", isFlexible: true,
+                                  allowedWindows: [DateInterval(start: start, end: end)])
         }
         
         if lowercased.contains("tomorrow morning") {
             guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: now) else { return nil }
             var components = calendar.dateComponents([.year, .month, .day], from: tomorrow)
-            components.hour = 8
+            components.hour = 9
             components.minute = 0
             let start = calendar.date(from: components)
             
             components.hour = 12
             let end = calendar.date(from: components)
             
-            return ScheduleWindow(start: start, end: end, label: "Tomorrow morning", isFlexible: true)
+            guard let start, let end else { return nil }
+            return ScheduleWindow(start: start, end: nil, label: "Tomorrow morning", isFlexible: true,
+                                  allowedWindows: [DateInterval(start: start, end: end)])
         }
         
         if lowercased.contains("tomorrow") {
@@ -383,7 +390,8 @@ final class LLMService {
             components.minute = 0
             let start = calendar.date(from: components)
             
-            return ScheduleWindow(start: start, end: nil, label: "Tomorrow", isFlexible: true)
+            return ScheduleWindow(start: start, end: nil, label: "Tomorrow", isFlexible: true,
+                                  allowedWindows: calendar.dateInterval(of: .day, for: tomorrow).map { [$0] })
         }
         
         if lowercased.contains("this afternoon") {
@@ -395,7 +403,9 @@ final class LLMService {
             components.hour = 17
             let end = calendar.date(from: components)
             
-            return ScheduleWindow(start: start, end: end, label: "This afternoon", isFlexible: true)
+            guard let start, let end else { return nil }
+            return ScheduleWindow(start: start, end: nil, label: "This afternoon", isFlexible: true,
+                                  allowedWindows: [DateInterval(start: start, end: end)])
         }
         
         if lowercased.contains("later") || lowercased.contains("soon") {

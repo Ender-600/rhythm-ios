@@ -20,6 +20,11 @@ struct BuddyTaskSnapshot {
         copy.id = task.id
         copy.createdAt = task.createdAt
         copy.deadline = task.deadline
+        copy.deadlineIsHard = task.deadlineIsHard
+        copy.durationIsExplicit = task.durationIsExplicit
+        copy.allowedWindows = task.allowedWindows
+        copy.isInterview = task.isInterview
+        copy.seriesID = task.seriesID
         copy.bufferMinutes = task.bufferMinutes
         copy.scheduleSourceRaw = task.scheduleSourceRaw
         copy.statusRaw = task.statusRaw

@@ -29,7 +29,25 @@ final class RhythmTask {
     
     var windowStart: Date?
     var windowEnd: Date?
-    var deadline: Date? // Hard deadline if specified
+    var deadline: Date?
+    // Existing tasks keep their estimates and the original best-effort deadline.
+    var deadlineIsHard: Bool = false
+    var durationIsExplicit: Bool = true
+    var isInterview: Bool = false
+    var seriesID: UUID?
+    private var allowedWindowData: Data?
+    var allowedWindows: [DateInterval] {
+        get {
+            guard let allowedWindowData else { return [] }
+            // Never broaden a corrupt constraint to "any time".
+            return (try? JSONDecoder().decode([DateInterval].self, from: allowedWindowData))
+                ?? [DateInterval(start: .distantPast, duration: 0)]
+        }
+        set {
+            if newValue.isEmpty { allowedWindowData = nil }
+            else if let data = try? JSONEncoder().encode(newValue) { allowedWindowData = data }
+        }
+    }
     var bufferMinutes: Int // Extra time before/after
     var scheduleSourceRaw: String = ScheduleSource.none.rawValue // ScheduleSource raw value; inline default enables lightweight migration
     

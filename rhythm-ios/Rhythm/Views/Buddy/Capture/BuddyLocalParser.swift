@@ -26,6 +26,19 @@ enum BuddyLocalParser {
             let date = after.map { (start: $0, flexible: false) }
                 ?? takeTime(&title, now: now, calendar: calendar, previous: previous)
             if let start = date.start { previous = start }
+            let windows = date.start.flatMap { start -> [DateInterval]? in
+                guard date.flexible, !part.contains("左右") else { return nil }
+                let range: (Int, Int)
+                if ["晚上","今晚","明晚","傍晚"].contains(where: part.contains) { range = (19, 22) }
+                else if ["早上","早晨","上午","明早","今早"].contains(where: part.contains) { range = (9, 12) }
+                else if part.contains("下午") { range = (13, 17) }
+                else if part.contains("中午") { range = (12, 14) }
+                else if part.contains("凌晨") { range = (0, 6) }
+                else { return calendar.dateInterval(of: .day, for: start).map { [$0] } }
+                guard let a = calendar.date(bySettingHour: range.0, minute: 0, second: 0, of: start),
+                      let b = calendar.date(bySettingHour: range.1, minute: 0, second: 0, of: start) else { return nil }
+                return [DateInterval(start: a, end: b)]
+            }
             title = stripPrefix(title)
             if let action = takeAction(&title, isAbsolute: date.start != nil) {
                 let key = stripPrefix(title)
@@ -34,10 +47,10 @@ enum BuddyLocalParser {
                     statusFilter: nil, priorityFilter: nil, isMultiple: false, rawDescription: key.isEmpty ? part : key
                 )
                 let params = ActionParameters(
-                    snoozeDuration: minutes.map { Double($0) * 60 },
+                    snoozeDuration: action == .snooze ? minutes.map { Double($0) * 60 } : nil,
                     snoozeUntil: date.start,
-                    newSchedule: date.start.map { ScheduleWindow(start: $0, end: nil, label: part, isFlexible: false) },
-                    reason: nil
+                    newSchedule: date.start.map { ScheduleWindow(start: $0, end: nil, label: part, isFlexible: date.flexible, allowedWindows: windows) },
+                    reason: nil, durationMinutes: action == .reschedule ? minutes : nil
                 )
                 updates.append(UpdateTaskIntent(
                     action: action, targetQuery: target, parameters: params, rawUtterance: part, confidence: 0.5
@@ -49,7 +62,7 @@ enum BuddyLocalParser {
             let window = date.start.map { start in
                 ScheduleWindow(
                     start: start, end: start.addingTimeInterval(TimeInterval(estimate * 60)),
-                    label: part, isFlexible: date.flexible
+                    label: part, isFlexible: date.flexible, allowedWindows: windows
                 )
             }
             let priority: TaskPriority = part.contains("不急") ? .low :
@@ -57,7 +70,7 @@ enum BuddyLocalParser {
             creates.append(CreateTaskIntent(
                 title: title.isEmpty ? part : title, scheduleWindow: window,
                 deadline: nil, priority: priority, note: nil, rawUtterance: part, confidence: 0.5,
-                durationMinutes: estimate
+                durationMinutes: estimate, explicitDuration: minutes != nil
             ))
         }
         guard !creates.isEmpty || !updates.isEmpty else { return nil }

@@ -107,6 +107,8 @@ struct CreateTaskIntent: Codable {
 
     /// An estimated duration can be given even when no start time was requested.
     var durationMinutes: Int? = nil
+    var deadlineIsHard = false
+    var explicitDuration: Bool? = nil
     
     /// Whether the intent has minimum required info
     var isValid: Bool {
@@ -125,6 +127,7 @@ struct ScheduleWindow: Codable {
     let end: Date?
     let label: String // "this evening", "tomorrow morning", etc.
     let isFlexible: Bool // "around 3pm" vs "at 3pm"
+    var allowedWindows: [DateInterval]? = nil
     
     /// Description for display
     var displayDescription: String {
@@ -245,6 +248,9 @@ struct ActionParameters: Codable {
     
     /// For any action: reason/note
     let reason: String?
+    var durationMinutes: Int? = nil
+    var deadline: Date? = nil
+    var deadlineIsHard: Bool? = nil
 }
 
 // MARK: - LLM Response Structure
@@ -282,6 +288,11 @@ struct LLMIntentResponse: Codable {
     }
 }
 
+struct WireWindow: Codable {
+    let start: String
+    let end: String
+}
+
 struct LLMCreateTaskData: Codable {
     let title: String
     let scheduleDescription: String?
@@ -291,6 +302,10 @@ struct LLMCreateTaskData: Codable {
     let priority: String? // "urgent", "normal", "low"
     let note: String?
     let isFlexible: Bool?
+    var timeKind: String?
+    var durationMinutes: Int?
+    var allowedWindows: [WireWindow]?
+    var deadlineIsHard: Bool?
     
     enum CodingKeys: String, CodingKey {
         case title
@@ -301,6 +316,10 @@ struct LLMCreateTaskData: Codable {
         case priority
         case note
         case isFlexible = "is_flexible"
+        case timeKind = "time_kind"
+        case durationMinutes = "duration_minutes"
+        case allowedWindows = "allowed_windows"
+        case deadlineIsHard = "deadline_is_hard"
     }
 }
 
@@ -316,6 +335,11 @@ struct LLMUpdateTaskData: Codable {
     let newScheduleDescription: String?
     let newScheduleStart: String?
     let newScheduleEnd: String?
+    var timeKind: String?
+    var durationMinutes: Int?
+    var allowedWindows: [WireWindow]?
+    var deadline: String?
+    var deadlineIsHard: Bool?
     let reason: String?
     
     enum CodingKeys: String, CodingKey {
@@ -330,6 +354,11 @@ struct LLMUpdateTaskData: Codable {
         case newScheduleDescription = "new_schedule_description"
         case newScheduleStart = "new_schedule_start"
         case newScheduleEnd = "new_schedule_end"
+        case timeKind = "time_kind"
+        case durationMinutes = "duration_minutes"
+        case allowedWindows = "allowed_windows"
+        case deadline
+        case deadlineIsHard = "deadline_is_hard"
         case reason
     }
 }
@@ -351,6 +380,28 @@ extension LLMIntentResponse {
         return standardFormatter.date(from: value)
     }
 
+    private func schedule(kind: String?, windows: [WireWindow]?, start: String?, end: String?,
+                          label: String?, flexible: Bool) -> ScheduleWindow? {
+        if kind == "unscheduled" { return nil }
+        let from = parseISODate(start)
+        let until = parseISODate(end)
+        if kind == "window" {
+            let ranges = (windows ?? []).compactMap { window -> DateInterval? in
+                guard let a = parseISODate(window.start), let b = parseISODate(window.end), b > a else { return nil }
+                return DateInterval(start: a, end: b)
+            }.sorted { $0.start < $1.start }
+            guard let first = ranges.first else { return nil }
+            return ScheduleWindow(start: first.start, end: nil, label: label ?? "", isFlexible: true, allowedWindows: ranges)
+        }
+        guard from != nil || until != nil || label != nil else { return nil }
+        // Older servers sometimes encode a whole day part as a flexible slot.
+        if kind == nil, flexible, let from, let until, until > from {
+            return ScheduleWindow(start: from, end: nil, label: label ?? "", isFlexible: true,
+                                  allowedWindows: [DateInterval(start: from, end: until)])
+        }
+        return ScheduleWindow(start: from, end: until, label: label ?? "", isFlexible: kind == "exact" ? false : flexible)
+    }
+
     /// Convert LLM response to VoiceIntentResult (supports multiple intents)
     func toVoiceIntentResult(rawUtterance: String) -> VoiceIntentResult {
         // Parse all create intents
@@ -358,17 +409,9 @@ extension LLMIntentResponse {
         if let createTasks = createTasks {
             for data in createTasks {
                 // Parse schedule window
-                var scheduleWindow: ScheduleWindow? = nil
-                if data.scheduleDescription != nil || data.scheduleStart != nil || data.scheduleEnd != nil {
-                    let startDate = parseISODate(data.scheduleStart)
-                    let endDate = parseISODate(data.scheduleEnd)
-                    scheduleWindow = ScheduleWindow(
-                        start: startDate,
-                        end: endDate,
-                        label: data.scheduleDescription ?? "",
-                        isFlexible: data.isFlexible ?? false
-                    )
-                }
+                let scheduleWindow = schedule(kind: data.timeKind, windows: data.allowedWindows,
+                                              start: data.scheduleStart, end: data.scheduleEnd,
+                                              label: data.scheduleDescription, flexible: data.isFlexible ?? false)
                 
                 // Parse deadline
                 let deadline = parseISODate(data.deadline)
@@ -383,7 +426,10 @@ extension LLMIntentResponse {
                     priority: priority,
                     note: data.note,
                     rawUtterance: rawUtterance,
-                    confidence: confidence
+                    confidence: confidence,
+                    durationMinutes: data.durationMinutes.flatMap { (1...1440).contains($0) ? $0 : nil },
+                    deadlineIsHard: data.deadlineIsHard ?? false,
+                    explicitDuration: data.durationMinutes != nil || scheduleWindow?.end != nil
                 )
                 createIntents.append(intent)
             }
@@ -410,17 +456,9 @@ extension LLMIntentResponse {
                 // Parse action parameters
                 var parameters: ActionParameters? = nil
                 if action == .snooze || action == .reschedule {
-                    var newSchedule: ScheduleWindow? = nil
-                    if data.newScheduleDescription != nil || data.newScheduleStart != nil || data.newScheduleEnd != nil {
-                        let startDate = parseISODate(data.newScheduleStart)
-                        let endDate = parseISODate(data.newScheduleEnd)
-                        newSchedule = ScheduleWindow(
-                            start: startDate,
-                            end: endDate,
-                            label: data.newScheduleDescription ?? "",
-                            isFlexible: false
-                        )
-                    }
+                    let newSchedule = schedule(kind: data.timeKind, windows: data.allowedWindows,
+                                               start: data.newScheduleStart, end: data.newScheduleEnd,
+                                               label: data.newScheduleDescription, flexible: false)
                     
                     let snoozeUntil = parseISODate(data.snoozeUntil)
                     let snoozeDuration = data.snoozeDuration.map { TimeInterval($0) * 60 }
@@ -429,7 +467,9 @@ extension LLMIntentResponse {
                         snoozeDuration: snoozeDuration,
                         snoozeUntil: snoozeUntil,
                         newSchedule: newSchedule,
-                        reason: data.reason
+                        reason: data.reason,
+                        durationMinutes: data.durationMinutes.flatMap { (1...1440).contains($0) ? $0 : nil },
+                        deadline: parseISODate(data.deadline), deadlineIsHard: data.deadlineIsHard
                     )
                 }
                 
