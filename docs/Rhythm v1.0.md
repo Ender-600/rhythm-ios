@@ -79,7 +79,7 @@ flowchart TD
 
 [录入核对页](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCapturePages.swift)显示事项类型和移动权限。可逐项更正，类型不清或活动缺时间时要先补齐。活动没有空档时保留草稿，不能落入任务收件箱。明确指向活动的改期先核对原事项、权限与冲突，再由用户确认。取消活动的指令打开活动详情，不自动删除记录。旧版 Quick Add 仅处理明确的任务。
 
-[日历](../rhythm-ios/Rhythm/Views/Buddy/Calendar/BuddyCalendarView.swift)区分本机任务、本机活动和只读 Apple 日程。[新建日程](../rhythm-ios/Rhythm/Views/Buddy/Calendar/BuddyCalendarSheets.swift)创建活动，用户可标记面试、重要程度及改期权限。活动详情可确认参加、取消和恢复。已取消的活动保留恢复入口，不挤占时间列。确认参加或取消后，先恢复才可改时间。
+[日历](../rhythm-ios/Rhythm/Views/Buddy/Calendar/BuddyCalendarView.swift)区分本机任务、本机活动和只读 Apple 日程。[新建日程](../rhythm-ios/Rhythm/Views/Buddy/Calendar/BuddyCalendarSheets.swift)创建活动，用户可标记面试、重要程度及改期权限。活动详情可确认参加、取消和恢复。已取消的活动保留恢复入口，不挤占时间列。休息页的下一项和改期页的当天安排只列出仍有效的事项。确认参加或取消后，先恢复才可改时间。
 
 ### 2.2 当前的两条排程路径
 
@@ -101,9 +101,9 @@ flowchart TD
 
 | 现有能力 | 已经能做 | 范围与限制 |
 | --- | --- | --- |
-| [首页问候](../rhythm-ios/Rhythm/Views/Buddy/BuddyHome.swift) | [主动策略](../rhythm-ios/Rhythm/Services/ProactivePolicy.swift) 根据硬截止冲突、重要事项真实完成和多次主动推迟选一个话题。检查忙闲、免打扰、同日额度与用户响应 | 首版只在前台首页发起，晚点聊仅在有效期内重新评估 |
+| [首页问候](../rhythm-ios/Rhythm/Views/Buddy/BuddyHome.swift) | [主动策略](../rhythm-ios/Rhythm/Services/ProactivePolicy.swift) 根据硬截止冲突、重要事项的完成或出席确认、多次主动推迟选一个话题。检查忙闲、免打扰、同日额度与用户响应 | 首版只在前台首页发起，晚点聊仅在有效期内重新评估 |
 | [本地通知](../rhythm-ios/Rhythm/Services/NotificationScheduler.swift) | 已撤下计划结束问候并清理旧通知。保留用户请求的提醒。活动的开始提醒只打开活动日历详情，旧版通知上的任务操作也会转到该详情。[延后提醒](../rhythm-ios/Rhythm/Services/BuddyNotificationRouter.swift)不改变任务时间 | 锁屏主动话题尚未开启 |
-| [随记和偏好](../rhythm-ios/Rhythm/Views/Buddy/BuddyMemory.swift) | [BuddyNote](../rhythm-ios/Rhythm/Models/BuddyNote.swift) 存本机。[场景偏好](../rhythm-ios/Rhythm/Services/PlanningMemory.swift) 独立记录明确同意的面试后间隔。录入修正或任务编辑中标记面试，在预览选择只改这次或以后沿用。在「我的记忆 → 排程偏好」可调整、暂停、删除 | 目前支持面试这一种场景。原有通用休息设置仍只影响手动点「有点累」 |
+| [随记和偏好](../rhythm-ios/Rhythm/Views/Buddy/BuddyMemory.swift) | [BuddyNote](../rhythm-ios/Rhythm/Models/BuddyNote.swift) 存本机。[场景偏好](../rhythm-ios/Rhythm/Services/PlanningMemory.swift) 独立记录明确同意的面试后间隔。新录入时仅活动可标记为面试，旧任务可保留原面试标记。预览时选择只改这次或以后沿用。在「我的记忆 → 排程偏好」可调整、暂停、删除 | 目前支持面试这一种场景。原有通用休息设置仍只影响手动点「有点累」 |
 | [专注完成](../rhythm-ios/Rhythm/Views/Buddy/Tasks/BuddyFocusView.swift) | 可修正实际用时、留一句话。[EventLogService](../rhythm-ios/Rhythm/Services/EventLogService.swift) 记录完成、延后、改期等行为 | [FeedbackService](../rhythm-ios/Rhythm/Services/FeedbackService.swift) 在本机关联提案、改期、撤销与完成版本。用户开启历史估时并手动指定系列后才会参考同系列用时 |
 
 ### 2.4 数据在哪里
@@ -127,7 +127,7 @@ flowchart TD
     Ask -->|用户要求调整，重建排程快照| Planner
     Planner --> Preview["说明变更和原因 · 用户选择"]
     Preview -->|采纳| Apply["复查并提交 · 日程和提醒"]
-    Apply --> Outcome["执行结果 · 完成、改期、撤销"]
+    Apply --> Outcome["执行结果 · 完成、参加、取消、改期或撤销"]
     Outcome --> Feedback["Feedback Loop · 对照原决策"]
     Preview -->|改选或拒绝| Feedback
     Ask -->|回复、留随记或要求安静| Feedback
@@ -190,7 +190,7 @@ flowchart TD
     Say -.->|用户另选保存原话| Note["私人随记 · 可独立删除"]
 ```
 
-当前首条偏好保存 `id`、`scope`、`minutes`、`source`、`confirmedAt`、`enabled`、`expiresAt` 和最近使用时间。私有存储带版本号，停用和清除使旧预览失效。[排程上下文](../rhythm-ios/Rhythm/Services/PlanningContext.swift) 只从显式面试标记、计划或实际结束时间生成休息建议。见[场景测试](../rhythm-ios/RhythmTests/PlanningMemoryTests.swift)。例如用户看到的是「面试后尽量空出 30 分钟」，程序读取的是 `scope = after(interview)` 和 `effect = preferredGap(30m)`。首版用用户确认的活动类型或系列 ID 匹配，无法确定类别就放过，避免一条面试偏好影响所有会议。
+当前首条偏好保存 `id`、`scope`、`minutes`、`source`、`confirmedAt`、`enabled`、`expiresAt` 和最近使用时间。私有存储带版本号，停用和清除使旧预览失效。[排程上下文](../rhythm-ios/Rhythm/Services/PlanningContext.swift) 只对标为面试的事项生成休息建议。已安排的面试按计划结束时间预留空档，确认参加后改用用户确认时刻，取消后不再预留。从对话打开的休息预览还会在保存前复查确认时刻，避免沿用已撤回的结果。见[场景测试](../rhythm-ios/RhythmTests/PlanningMemoryTests.swift)。例如用户看到的是「面试后尽量空出 30 分钟」，程序读取的是 `scope = after(interview)` 和 `effect = preferredGap(30m)`。首版用用户确认的活动类型或系列 ID 匹配，无法确定类别就放过，避免一条面试偏好影响所有会议。
 
 - 一次推迟仅是一条事实。反复出现的模式可以产生待确认建议，不能直接升级为长期规则。
 - 在「我的记忆」里显示规则从哪里来、上次何时发挥作用，并提供改成 15 分钟、暂停、删除等操作。用户可以只保留偏好而不保留对话原文。
@@ -224,7 +224,7 @@ flowchart TD
 
 **每次构建都做三项检查。** 先核对读取权限、用途和有效期，再按任务与场景过滤，最后标记数据版本及缺失项。日历读取未授权时标为 `unknown`，仍可依据本机任务给出建议，并提示可见范围有限。缺少忙闲信息时优先等用户回到首页。
 
-例如，下次一场已标记为面试的活动在 15:40 结束。排程快照只需包含「面试结束时间、下一项可否移动、30 分钟偏好、相关忙时和版本」。问候快照另查是否已完成、已回顾、今天问过几次。两者都无需读取上次面试的私人感受。
+例如，下次一场已标记为面试的活动在 15:40 结束。排程快照只需包含「面试结束时间、下一项可否移动、30 分钟偏好、相关忙时和版本」。问候快照另查是否确认参加、是否已回顾、今天问过几次。两者都无需读取上次面试的私人感受。
 
 ## 6 AutoPlan
 
@@ -290,12 +290,12 @@ flowchart TD
 
 ### 7.1 哪些事值得开口
 
-首版已在首页启用前三类。[问候上下文](../rhythm-ios/Rhythm/Services/ProactiveContextBuilder.swift) 检查未来 24 小时内的硬截止、用户标记为面试或优先的已完成任务，以及每累计 3 次主动推迟后的 24 小时。进入首页、回到前台、任务或日历变化及首页定时刷新时重评。见[策略测试](../rhythm-ios/RhythmTests/ProactivePolicyTests.swift)。分钟数、次数和冷却期仍需结合真实使用验证。
+首版已在首页启用前三类。[问候上下文](../rhythm-ios/Rhythm/Services/ProactiveContextBuilder.swift) 检查未来 24 小时内的硬截止、已完成的重要任务或已确认参加的面试等重要活动，以及每累计 3 次主动推迟后的 24 小时。进入首页、回到前台、任务或日历变化及首页定时刷新时重评。见[策略测试](../rhythm-ios/RhythmTests/ProactivePolicyTests.swift)。分钟数、次数和冷却期仍需结合真实使用验证。
 
 | 优先级 | 候选从何而来 | 一次只给一个有用的选择 |
 | --- | --- | --- |
 | P0 迫近的冲突 | 发现硬截止前没有完整空档，且用户仍有可选动作 | 「五点前只剩 20 分钟，要调整这项安排吗？」 |
-| P1 重要时刻 | 用户明确标为重要的任务已确认完成，还没有留下回顾 | 「刚才的面试，有没有一句想给下次的自己留着？」 |
+| P1 重要时刻 | 重要任务已完成，或面试、重要活动已确认参加，且尚未回顾 | 「刚才的面试，有没有一句想给下次的自己留着？」 |
 | P2 重复遇阻 | 同一未完成任务本轮累计 3 次用户主动推迟，排除系统重排、撤销及仅延后提醒 | 「这件事挪了几次，要不要先挑一个十分钟能做的步骤？」 |
 | P3 空档机会、P4 日常问候 | 留作后续实验 | 默认静默 |
 
@@ -305,7 +305,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    Trigger["面试相关事件"] --> Done{"已确认完成且未跳过？"}
+    Trigger["面试相关事件"] --> Done{"任务已完成且未跳过，或活动已确认参加？"}
     Done -->|否| Stop["不发起回顾"]
     Done -->|是| Gate{"已回顾、禁问、过期或额度用尽？"}
     Gate -->|是| Stop
@@ -319,9 +319,9 @@ flowchart TD
     Claim -->|其他渠道已占用| Stop
 ```
 
-复盘触发条件应看 `completedAt != nil && skippedAt == nil`。当前 [RhythmTask](../rhythm-ios/Rhythm/Models/RhythmTask.swift) 的跳过也会把状态设为 `.done`。单凭状态、`windowEnd` 或外部日历结束时间，都不足以证明用户完成了这件事。
+[RhythmTask](../rhythm-ios/Rhythm/Models/RhythmTask.swift) 的 `confirmedActivityEnd` 按类型取证。任务需要 `.done`、`completedAt` 且没有 `skippedAt`。活动需要 `.attended` 和 `eventOutcomeAt`。仅到计划结束时间、取消活动、撤回出席或跳过任务都不触发回顾。硬截止和反复推迟只检查任务。
 
-**沿用面试回顾的时间轴。** 假设 15:40 确认完成，16:10–16:25 有会，5 分钟后才可问，60 分钟后失效。下表各行均假设此前尚未展示，其他条件满足。
+**沿用面试回顾的时间轴。** 假设 15:40 确认参加，16:10–16:25 有会，5 分钟后才可问，60 分钟后失效。下表各行均假设此前尚未展示，其他条件满足。
 
 | 用户此时回到首页 | 策略结果 | 原因 |
 | --- | --- | --- |
@@ -400,6 +400,8 @@ sequenceDiagram
 
 如果先采纳 A 再改成 B，完成结果归到 B，A 留下「被替换」记录。撤销应关联被撤销的决策。一次事件重复送达只能算一次。问候另用 `interactionID`，从对话发起改期时再关联 `decisionID`。
 
+活动的 `EventOutcome` 与确认时间留在本机。首页与记忆页打开对应的活动详情。出席结果供回顾和面试后休息建议使用，只有任务可加入估时系列、记录完成或跳过。活动时长不计入任务用时统计，参加一次面试也不会自动创建长期偏好。见[活动反馈测试](../rhythm-ios/RhythmTests/EventFeedbackTests.swift)。
+
 ### 8.2 分清三种反馈
 
 | 证据 | 可以改变什么 | 不能据此推断什么 |
@@ -473,8 +475,8 @@ flowchart TD
 ### 9.4 在 App 里核对
 
 1. **录入与保护。** 在当天 19:00 前创建 19:00–20:00 的固定事项。用默认工作时段录入「今晚看书半小时」。没有其他占用时应看到 20:05–20:35。确认前加一个覆盖空档的日历事件，重新核对后不得直接写入重叠时段。
-2. **记忆与排程。** 将一项任务标记为面试。在「我的记忆 → 排程偏好」开启面试后休息 30 分钟。用覆盖面试结束后空档的灵活任务比较启用和暂停的预览。只在偏好实际改变结果时显示理由。明确指定固定时间应优先。
-3. **主动问候。** 在非静默时段完成一个已标记的面试，确保未来 10 分钟没有其他占用，确认今天尚无新话题且没有写过该任务的回顾。结束 5 分钟后、60 分钟内返回首页，检查问候及「晚点聊」。关闭主动问候后，手动录入和改期仍可用。
+2. **记忆与排程。** 将一项活动标记为面试。在「我的记忆 → 排程偏好」开启面试后休息 30 分钟。用覆盖面试结束后空档的灵活任务比较启用和暂停的预览。只在偏好实际改变结果时显示理由。明确指定固定时间应优先。
+3. **主动问候。** 在非静默时段为一场已开始的面试确认参加，确保未来 10 分钟没有其他占用，确认今天尚无新话题且没有写过该活动的回顾。结束 5 分钟后、60 分钟内返回首页，检查问候及「晚点聊」。关闭主动问候后，手动录入和改期仍可用。
 4. **观察估时。** 开启「隐私与数据 → 参考同系列历史用时」。在修正或任务编辑页新建系列，关联另外两次任务，用专注完成页记录 55、50、60 分钟。下次未指定时长的新任务选择该系列后，预览应为 55 分钟。明确输入半小时则采用 30 分钟。
 
 ### 9.5 仓库阅读地图

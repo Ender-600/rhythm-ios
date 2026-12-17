@@ -9,7 +9,7 @@ struct BuddySeriesPicker: View {
     private var choices: [RhythmTask] {
         var seen = Set<UUID>()
         return tasks.filter { task in
-            guard let id = task.seriesID else { return false }
+            guard task.itemType == .task, let id = task.seriesID else { return false }
             return seen.insert(id).inserted
         }
     }

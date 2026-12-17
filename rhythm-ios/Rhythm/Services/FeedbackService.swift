@@ -132,7 +132,7 @@ final class FeedbackService {
     }
 
     func complete(_ task: RhythmTask, now: Date = .now) {
-        guard task.status == .done, let end = task.completedAt, task.skippedAt == nil else { return }
+        guard task.itemType == .task, task.status == .done, let end = task.completedAt, task.skippedAt == nil else { return }
         let series = historyEnabled ? task.seriesID : nil
         let measured = series == nil ? nil : measurement(task)
         record(taskID: task.id, kind: .completed, started: task.openedAt, at: end,
@@ -140,7 +140,7 @@ final class FeedbackService {
     }
 
     func skip(_ task: RhythmTask, now: Date = .now) {
-        guard task.status == .done, let end = task.skippedAt else { return }
+        guard task.itemType == .task, task.status == .done, let end = task.skippedAt else { return }
         record(taskID: task.id, kind: .skipped, at: end,
                seriesID: historyEnabled ? task.seriesID : nil, now: now)
     }

@@ -438,9 +438,12 @@ struct BuddyTaskPlan: View {
                 issue = "无法在截止前完成，请另选时间。"
                 return
             }
-            if let request = restRequest, request.expiresAt <= .now || store.task(request.activityID)?.isInterview != true {
-                unavailableReason("这条休息建议已失效，请重新查看日程。")
-                return
+            if let request = restRequest {
+                guard request.expiresAt > .now, let activity = store.task(request.activityID),
+                      activity.isInterview, let end = activity.confirmedActivityEnd, end == request.confirmedEnd else {
+                    unavailableReason("这条休息建议已失效，请重新查看日程。")
+                    return
+                }
             }
             if let anchor = proposalAnchor {
                 if schedulingFromInbox && !item.durationIsExplicit && store.feedback.estimate(seriesID: item.seriesID) != learnedMinutes {
@@ -575,8 +578,10 @@ private extension BuddyTaskPlan {
                         .keyboardType(.numberPad).accessibilityLabel("时长（分钟）")
                 }
             }
-            Toggle("标记为面试", isOn: $interview).tint(BuddyStyle.ink)
-                .accessibilityIdentifier("task.interview")
+            if original?.isInterview == true {
+                Toggle("保留原面试标记", isOn: $interview).tint(BuddyStyle.ink)
+                    .accessibilityIdentifier("task.interview")
+            }
             if store.feedback.historyEnabled && item.status != .done { BuddySeriesPicker(selection: $selectedSeries) }
             label("优先级")
             HStack(spacing: 8) {
@@ -722,7 +727,7 @@ private extension BuddyTaskPlan {
             }
         }
         let others = tasks.filter {
-            $0.id != item.id && $0.status != .done && $0.windowStart.map { cal.isDate($0, inSameDayAs: start) } == true
+            $0.id != item.id && $0.isActiveItem && $0.windowStart.map { cal.isDate($0, inSameDayAs: start) } == true
         }.sorted { ($0.windowStart ?? .distantFuture) < ($1.windowStart ?? .distantFuture) }
         if !others.isEmpty {
             label("当天其他安排")

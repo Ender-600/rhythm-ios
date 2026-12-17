@@ -26,6 +26,7 @@ struct RestRequest {
     let minutes: Int
     let expiresAt: Date
     let interactionID: UUID?
+    var confirmedEnd: Date? = nil
 }
 
 @MainActor @Observable

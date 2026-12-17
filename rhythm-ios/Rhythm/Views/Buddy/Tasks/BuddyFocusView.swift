@@ -212,7 +212,7 @@ struct BuddyFocusView: View {
     }
 
     private var nextTask: RhythmTask? {
-        tasks.filter { $0.status != .done && ($0.windowStart ?? .distantPast) >= .now }
+        tasks.filter { $0.isActiveItem && ($0.windowStart ?? .distantPast) >= .now }
             .min { ($0.windowStart ?? .distantFuture) < ($1.windowStart ?? .distantFuture) }
     }
 
@@ -246,7 +246,7 @@ struct BuddyFocusView: View {
         guard phase == .ready else { return }
         if let item {
             guard item.status != .done else { store.back(); return }
-            let oldTasks = tasks.filter { $0.id != item.id && $0.status == .inProgress && $0.pausedAt == nil }
+            let oldTasks = tasks.filter { $0.id != item.id && $0.itemType == .task && $0.status == .inProgress && $0.pausedAt == nil }
             for other in oldTasks { other.pause() }
             let resuming = item.status == .inProgress
             if resuming { item.resume() }

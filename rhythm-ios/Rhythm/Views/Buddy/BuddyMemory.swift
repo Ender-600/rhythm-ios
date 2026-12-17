@@ -16,11 +16,14 @@ struct BuddyChat: View {
             ScrollView {
                 VStack(spacing: 21) {
                     if let task {
-                        Button { store.push(.detail(task.id)) } label: {
+                        Button {
+                            if task.itemType == .event { store.showEvent(task) }
+                            else { store.push(.detail(task.id)) }
+                        } label: {
                             HStack {
                                 Image(systemName: "calendar")
                                 Text(task.title).lineLimit(1)
-                                if let end = task.completedAt ?? task.windowEnd {
+                                if let end = task.confirmedActivityEnd ?? task.windowEnd {
                                     Text("·  \(BuddyStyle.time(end)) 结束")
                                 }
                                 Image(systemName: "chevron.right")
@@ -325,8 +328,8 @@ struct BuddySearch: View {
             LazyVStack(spacing: 8) {
                 if scope != 2 {
                     ForEach(items) { task in
-                        BuddyRow(icon: "calendar", title: task.title, detail: task.windowStart.map(BuddyStyle.stamp) ?? "待安排") {
-                            if task.buddyCalendarEntry { store.showCalendar(task.windowStart ?? .now) }
+                        BuddyRow(icon: task.itemType == .event ? "calendar" : "checklist", title: task.title, detail: task.itemType.label + " · " + (task.windowStart.map(BuddyStyle.stamp) ?? "待安排")) {
+                            if task.itemType == .event { store.showEvent(task) }
                             else { store.push(.detail(task.id)) }
                         }
                     }

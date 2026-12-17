@@ -274,7 +274,9 @@ struct BuddyCorrectPage: View {
                 if store.feedback.historyEnabled && edited.itemType == .task {
                     BuddySeriesPicker(selection: $edited.seriesID)
                 }
-                Toggle("标记为面试", isOn: $edited.isInterview).tint(BuddyStyle.ink).padding(.horizontal, 10)
+                if edited.itemType == .event {
+                    Toggle("标记为面试", isOn: $edited.isInterview).tint(BuddyStyle.ink).padding(.horizontal, 10)
+                }
             }
             Text("原话").font(.subheadline.weight(.semibold)).foregroundStyle(BuddyStyle.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)

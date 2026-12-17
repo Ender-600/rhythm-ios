@@ -5,14 +5,14 @@ import EventKit
 enum BuddyDecisions {
     static func recent(_ tasks: [RhythmTask], now: Date) -> RhythmTask? {
         tasks.filter {
-            guard !$0.buddyAllDay, $0.status == .done, $0.skippedAt == nil, let end = $0.completedAt else { return false }
+            guard !$0.buddyAllDay, let end = $0.confirmedActivityEnd else { return false }
             return end <= now && now.timeIntervalSince(end) < 3 * 3600
-        }.max { ($0.completedAt ?? .distantPast) < ($1.completedAt ?? .distantPast) }
+        }.max { ($0.confirmedActivityEnd ?? .distantPast) < ($1.confirmedActivityEnd ?? .distantPast) }
     }
 
     static func upcoming(_ tasks: [RhythmTask], now: Date) -> [RhythmTask] {
         tasks.filter { task in
-            guard task.status != .done, !task.buddyInbox, let start = task.windowStart else { return false }
+            guard task.isActiveItem, !task.buddyInbox, let start = task.windowStart else { return false }
             return (task.windowEnd ?? start.addingTimeInterval(Double(task.buddyDurationMinutes) * 60)) > now
         }.sorted { ($0.windowStart ?? .distantFuture) < ($1.windowStart ?? .distantFuture) }
     }
@@ -23,7 +23,7 @@ extension BuddyStore {
         guard flexible else { toast("请先在「可安排时段」开启灵活排程。"); return }
         let now = Date()
         guard let item = BuddyDecisions.upcoming(tasks, now: now).first(where: {
-            $0.status == .notStarted && $0.scheduleSource != .manual && !$0.buddyCalendarEntry && !$0.buddyAllDay &&
+            $0.status == .notStarted && $0.movePolicy != .fixed && $0.itemType == .task && !$0.buddyAllDay &&
                 ($0.windowStart.map(Calendar.current.isDateInToday) ?? false)
         }), let start = item.windowStart else {
             toast("今天没有可以挪动的任务。固定日程保持不变。")
@@ -31,13 +31,14 @@ extension BuddyStore {
         }
         let target: Date
         memory.rest = nil
-        if let activity, activity.isInterview, let end = activity.completedAt, activity.skippedAt == nil {
+        if let activity, activity.isInterview, let end = activity.confirmedActivityEnd {
             let minutes = memory.active(at: now)?.minutes ?? 30
             target = max(now, start, end.addingTimeInterval(Double(minutes) * 60))
             guard target > start else { toast("面试后的休息时间已经留好了。"); return }
             memory.rest = RestRequest(activityID: activity.id, targetID: item.id, minutes: minutes,
                                       expiresAt: now.addingTimeInterval(3600),
-                                      interactionID: proactiveCoordinator.recentInteractionID(taskID: activity.id))
+                                      interactionID: proactiveCoordinator.recentInteractionID(taskID: activity.id),
+                                      confirmedEnd: end)
         } else {
             target = max(now, start).addingTimeInterval(Double(remember ? bufferMinutes : 15) * 60)
         }
@@ -213,10 +214,10 @@ struct BuddyHome: View {
     private func ticket(_ next: RhythmTask?) -> some View {
         Button {
             if let next {
-                if next.buddyCalendarEntry { store.showCalendar(next.windowStart ?? .now) }
+                if next.itemType == .event { store.showEvent(next) }
                 else { store.push(.detail(next.id)) }
             } else if tasks.isEmpty { store.push(.empty) }
-            else if tasks.contains(where: { $0.status != .done && $0.windowStart == nil }) { store.push(.inbox) }
+            else if tasks.contains(where: { $0.itemType == .task && $0.status != .done && $0.windowStart == nil }) { store.push(.inbox) }
             else { store.showCalendar(.now) }
         } label: {
             HStack(spacing: 14) {
@@ -240,7 +241,7 @@ struct BuddyHome: View {
                     }
                 VStack(alignment: .leading, spacing: 5) {
                     Text(next?.title ?? "暂时没有安排").font(.system(size: 17, weight: .semibold))
-                    Text(next.map { $0.buddyAllDay ? "查看全天安排" : "\($0.buddyDurationMinutes) 分钟" } ?? "看看日程")
+                    Text(next.map { $0.buddyAllDay ? "全天活动" : "\($0.itemType.label) · \($0.buddyDurationMinutes) 分钟" } ?? "看看日程")
                         .font(.system(size: 13)).foregroundStyle(BuddyStyle.muted)
                 }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right").font(.footnote.bold())

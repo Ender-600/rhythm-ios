@@ -261,7 +261,7 @@ struct BuddyCaptureDraft: Identifiable {
         task.allowedWindows = allowedWindows
         task.deadlineIsHard = itemType == .task && deadlineIsHard
         task.durationIsExplicit = durationIsExplicit
-        task.isInterview = isInterview
+        task.isInterview = itemType == .event && isInterview
         task.notes = note
         task.buddyInbox = itemType == .task && start == nil
         task.itemType = itemType

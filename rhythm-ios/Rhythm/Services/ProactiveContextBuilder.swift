@@ -4,15 +4,15 @@ import SwiftData
 @MainActor
 enum ProactiveContextBuilder {
     static func review(_ task: RhythmTask, now: Date, reviewedAt: Date?) -> ProactiveTrigger? {
-        guard !task.buddyAllDay, !task.buddyCalendarEntry, task.priority == .urgent || task.isInterview,
-              task.status == .done, task.skippedAt == nil, let completed = task.completedAt,
+        guard !task.buddyAllDay, task.priority == .urgent || task.isInterview,
+              let completed = task.confirmedActivityEnd,
               completed <= now, now.timeIntervalSince(completed) < 3600,
               reviewedAt.map({ $0 < completed }) ?? true else { return nil }
         return ProactiveTrigger(topic: .reflection, taskID: task.id, occurrence: completed)
     }
 
     static func repeatedDelay(_ task: RhythmTask, now: Date, since reset: Date) -> ProactiveTrigger? {
-        guard task.status == .notStarted, !task.buddyAllDay, !task.buddyCalendarEntry,
+        guard task.status == .notStarted, !task.buddyAllDay, task.itemType == .task,
               let changes = task.scheduleChanges, changes.count >= 3 else { return nil }
         // Only explicit task snoozes count. A restore cancels the corresponding
         // previous change, not an unrelated snooze or an alert-only delay.
@@ -45,7 +45,7 @@ enum ProactiveContextBuilder {
     static func snapshot(store: BuddyStore, tasks: [RhythmTask], now: Date) -> (ProactiveContext, [ProactiveTrigger]) {
         var context = ProactiveContext(now: now, enabled: store.checkIn, quietDate: store.quietDate,
                                        muteStart: store.muteStart, muteEnd: store.muteEnd,
-                                       focusing: tasks.contains { $0.status == .inProgress })
+                                       focusing: tasks.contains { $0.itemType == .task && $0.status == .inProgress })
         guard context.enabled, store.quietDate.map({ !context.calendar.isDate($0, inSameDayAs: now) }) ?? true
         else { return (context, []) }
         let reset = store.proactiveCoordinator.clearedAt
@@ -64,7 +64,7 @@ enum ProactiveContextBuilder {
         }
         let horizon = now.addingTimeInterval(86400)
         let urgent = tasks.filter {
-            $0.status == .notStarted && !$0.buddyAllDay && !$0.buddyCalendarEntry && $0.deadlineIsHard &&
+            $0.status == .notStarted && !$0.buddyAllDay && $0.itemType == .task && $0.deadlineIsHard &&
             ($0.deadline.map { $0 > now && $0 <= horizon } ?? false)
         }
         guard !urgent.isEmpty || !triggers.isEmpty else { return (context, []) }
@@ -77,7 +77,7 @@ enum ProactiveContextBuilder {
             return DateInterval(start: event.startDate, end: event.endDate)
         }
         let scheduled = tasks.compactMap { task -> (UUID, DateInterval)? in
-            guard task.status != .done, !task.buddyAllDay, !task.buddyInbox, let from = task.windowStart else { return nil }
+            guard task.isActiveItem, !task.buddyAllDay, !task.buddyInbox, let from = task.windowStart else { return nil }
             let to = task.windowEnd ?? from.addingTimeInterval(Double(task.buddyDurationMinutes) * 60)
             guard from < to, from < horizon, to > now else { return nil }
             return (task.id, DateInterval(start: from, end: to))
