@@ -10,6 +10,18 @@
 import Foundation
 import SwiftData
 
+extension RhythmTask {
+    /// A focus session may have started earlier or later than the saved window.
+    /// Keep the booked slot as well as the remaining active work unavailable.
+    func activeFocusBlock(now: Date) -> DateInterval? {
+        guard status == .inProgress, pausedAt == nil, let openedAt, openedAt <= now else { return nil }
+        let remaining = Double(buddyDurationMinutes) * 60 - totalActiveSeconds
+        let projected = openedAt.addingTimeInterval(max(0, remaining))
+        let end = max(projected, AutoPlanEngine.roundUpToFiveMinutes(now).addingTimeInterval(300))
+        return DateInterval(start: openedAt, end: end)
+    }
+}
+
 extension Notification.Name {
     /// Posted after the auto-planner changed task windows.
     static let rhythmPlanDidChange = Notification.Name("rhythmPlanDidChange")
@@ -27,6 +39,9 @@ fileprivate struct AutoPlanRevision: Equatable {
 struct AutoPlanProposal {
     let decisionID = UUID()
     let assignments: [AutoPlanAssignment]
+    /// Unplaced commitments whose existing times are still in use. Other
+    /// assignments may rely on taking those times, so the whole batch must wait.
+    let blockingIssues: [UUID: AutoPlanIssue]
     fileprivate let baseRevision: AutoPlanRevision
     fileprivate let anchor: Date
 
@@ -108,18 +123,29 @@ final class AutoPlanService {
     }
 
     func preview(now: Date = .now) -> AutoPlanProposal? {
-        guard enabled, let (revision, _) = snapshot(now: now) else { return nil }
+        guard enabled, let (revision, byID) = snapshot(now: now) else { return nil }
         let anchor = AutoPlanEngine.roundUpToFiveMinutes(now)
         let assignments = AutoPlanEngine.plan(
             candidates: revision.candidates, obstacles: revision.obstacles, now: anchor,
             config: revision.config, preferredGaps: revision.gaps
         )
-        return AutoPlanProposal(assignments: assignments, baseRevision: revision, anchor: anchor)
+        var blockingIssues: [UUID: AutoPlanIssue] = [:]
+        for result in assignments where result.windowStart == nil {
+            guard let task = byID[result.taskId], let start = task.windowStart else { continue }
+            let estimate = task.estimatedMinutes ?? revision.config.defaultEstimatedMinutes
+            let end = task.windowEnd ?? start.addingTimeInterval(Double(estimate) * 60)
+            if start >= now || end > now {
+                blockingIssues[result.taskId] = result.issue ?? .noSlotInWindow
+            }
+        }
+        return AutoPlanProposal(assignments: assignments, blockingIssues: blockingIssues,
+                                baseRevision: revision, anchor: anchor)
     }
 
     @discardableResult
     func apply(_ proposal: AutoPlanProposal, now: Date = .now) async -> Bool {
-        guard proposal.anchor == AutoPlanEngine.roundUpToFiveMinutes(now) else { return false }
+        guard proposal.blockingIssues.isEmpty,
+              proposal.anchor == AutoPlanEngine.roundUpToFiveMinutes(now) else { return false }
         return await commit(proposal, restoring: false, now: now)
     }
 
@@ -133,9 +159,10 @@ final class AutoPlanService {
         let calendar = config.calendar
         let anchor = AutoPlanEngine.roundUpToFiveMinutes(now)
         guard let context = modelContext,
-              let horizonEnd = calendar.date(byAdding: .day, value: max(1, config.horizonDays),
-                                             to: calendar.startOfDay(for: anchor)),
+              let daysEnd = calendar.date(byAdding: .day, value: max(1, config.horizonDays),
+                                          to: calendar.startOfDay(for: anchor)),
               let tasks = try? context.fetch(FetchDescriptor<RhythmTask>()) else { return nil }
+        let horizonEnd = min(daysEnd, config.horizonEnd ?? daysEnd)
 
         var obstacles: [AutoPlanObstacle] = []
         var candidates: [AutoPlanCandidate] = []
@@ -143,17 +170,29 @@ final class AutoPlanService {
         for task in tasks where task.status != .done {
             let estimate = task.estimatedMinutes ?? config.defaultEstimatedMinutes
             if task.status == .inProgress {
-                let start = task.windowStart ?? anchor
-                let end = task.windowEnd ?? start.addingTimeInterval(Double(estimate) * 60)
-                obstacles.append(AutoPlanObstacle(start: start, end: end))
-                continue
-            }
-            if task.buddyInbox { continue }
-            if task.scheduleSource == .manual || task.buddyConfirmed || task.buddyCalendarEntry || task.buddyAllDay {
+                if let active = task.activeFocusBlock(now: now) {
+                    obstacles.append(AutoPlanObstacle(start: active.start, end: active.end))
+                }
                 if let start = task.windowStart {
                     let end = task.windowEnd ?? start.addingTimeInterval(Double(estimate) * 60)
                     obstacles.append(AutoPlanObstacle(start: start, end: end))
                 }
+                continue
+            }
+            if task.buddyInbox { continue }
+            let fixed = task.scheduleSource == .manual || task.buddyConfirmed || task.buddyCalendarEntry || task.buddyAllDay
+            let windows = task.allowedWindows
+            let deferred = !windows.isEmpty && windows.allSatisfy { $0.start >= horizonEnd }
+            if let start = task.windowStart {
+                let end = task.windowEnd ?? start.addingTimeInterval(Double(estimate) * 60)
+                // A search bounded to this week cannot safely relocate a later
+                // booking. Keep a booking crossing the boundary busy up to it.
+                if start >= horizonEnd { continue }
+                if fixed || deferred || end > horizonEnd {
+                    obstacles.append(AutoPlanObstacle(start: start, end: end))
+                    continue
+                }
+            } else if fixed || deferred {
                 continue
             }
 
@@ -164,7 +203,7 @@ final class AutoPlanService {
             candidates.append(AutoPlanCandidate(
                 id: task.id, rank: task.prioritizationRank, prioritySortOrder: task.priority.sortOrder,
                 createdAt: task.createdAt, estimatedMinutes: minutes, bufferMinutes: task.bufferMinutes,
-                deadline: task.deadline, allowedWindows: task.allowedWindows, deadlineIsHard: task.deadlineIsHard,
+                deadline: task.deadline, allowedWindows: windows, deadlineIsHard: task.deadlineIsHard,
                 previousStart: task.windowStart, previousEnd: task.windowEnd
             ))
             byID[task.id] = task

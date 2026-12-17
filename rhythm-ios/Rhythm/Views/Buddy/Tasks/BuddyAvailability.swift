@@ -29,12 +29,15 @@ struct BuddyAvailability {
 
     @MainActor
     init(store: BuddyStore, tasks: [RhythmTask], from: Date,
-         excluding id: UUID? = nil, extra: [BuddyBusyTime] = []) {
+         excluding id: UUID? = nil, extra: [BuddyBusyTime] = [], now: Date = .now) {
         let calendar = Calendar.current
         let day = calendar.startOfDay(for: from)
         let until = calendar.date(byAdding: .day, value: 8, to: day) ?? day
         var blocks = extra
         for task in tasks where task.id != id && task.status != .done {
+            if let active = task.activeFocusBlock(now: now), active.start < until, active.end > day {
+                blocks.append(BuddyBusyTime(title: task.title, start: active.start, end: active.end))
+            }
             guard let start = task.windowStart else { continue }
             let end = task.windowEnd ?? start.addingTimeInterval(Double(task.buddyDurationMinutes) * 60)
             if start < until && end > day {
@@ -48,7 +51,7 @@ struct BuddyAvailability {
                 blocks.append(BuddyBusyTime(title: event.title, start: event.startDate, end: event.endDate))
             }
         }
-        let gaps = store.autoPlanService.preferredGaps(tasks.filter { $0.id != id }, .now)
+        let gaps = store.autoPlanService.preferredGaps(tasks.filter { $0.id != id }, now)
         self.init(busy: blocks, calendar: calendar, openMinute: store.openMinute,
                   closeMinute: store.closeMinute, protectLunch: store.protectLunch,
                   lastDay: until, preferredGaps: gaps)

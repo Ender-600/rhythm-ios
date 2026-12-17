@@ -96,6 +96,7 @@ struct BuddyTaskPlan: View {
     @State private var minutes = ""
     @State private var priority: TaskPriority = .normal
     @State private var pinned = false
+    @State private var allowAutomatic = false
     @State private var scheduled = true
     @State private var start = Date()
     @State private var end = Date()
@@ -267,6 +268,7 @@ struct BuddyTaskPlan: View {
         notes = item.notes ?? ""
         priority = item.priority
         pinned = item.scheduleSource == .manual
+        allowAutomatic = item.scheduleSource == .auto && !item.buddyConfirmed && !item.buddyInbox
         minutes = String(item.buddyDurationMinutes)
         baseline = max(item.windowStart ?? .distantPast, BuddyAvailability.roundedUp(.now))
         scheduled = item.windowStart != nil
@@ -478,9 +480,11 @@ struct BuddyTaskPlan: View {
         } else if !hasSlot {
             item.estimatedMinutes = targetMinutes
         }
-        if hasSlot && (changed || !isEdit || pinned != (original.source == .manual)) {
+        let couldMove = original.source == .auto && !original.confirmed && !original.inInbox
+        let canMove = isEdit && allowAutomatic && !pinned && item.status == .notStarted
+        if hasSlot && (changed || !isEdit || pinned != (original.source == .manual) || (canMove != couldMove && item.status == .notStarted)) {
             item.scheduleSource = pinned ? .manual : .auto
-            item.buddyConfirmed = true
+            item.buddyConfirmed = !canMove
             item.buddyInbox = false
         }
         guard store.save([item]) else { return }
@@ -591,6 +595,15 @@ private extension BuddyTaskPlan {
                         }
                     }
                 }.tint(BuddyStyle.ink).padding(13).buddyPaper()
+                if !pinned && item.status == .notStarted && (store.flexible || allowAutomatic) {
+                    Toggle(isOn: $allowAutomatic) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("允许自动调整时间").font(.headline)
+                            Text(allowAutomatic ? "排程开启时，可在允许范围内自动改期。" : "每次改期都需要你确认。")
+                                .font(.footnote).foregroundStyle(BuddyStyle.muted)
+                        }
+                    }.tint(BuddyStyle.ink).padding(13).buddyPaper().accessibilityIdentifier("task.allowAutomatic")
+                }
             }
             label("备注")
             TextField("最小的一步是什么？", text: $notes, axis: .vertical)

@@ -69,6 +69,7 @@ struct BuddyHours: View {
     @State private var close = 1260
     @State private var lunch = true
     @State private var flexible = true
+    @State private var undoing = false
     var body: some View {
         BuddySheet(title: "可安排时段") {
             BuddyHint("给日程划个范围\n自动找时间时，只用你允许的时段。")
@@ -86,9 +87,23 @@ struct BuddyHours: View {
             }
             if open >= close { Text("结束时间要晚于开始时间。").foregroundStyle(.red) }
             BuddyToggle(icon: "cup.and.saucer", title: "保留午休", caption: "12:00 – 13:00", isOn: $lunch)
-            BuddyToggle(icon: "calendar", title: "灵活排程", caption: "为未定时间的任务寻找空档", isOn: $flexible)
-            Label("已确认的时间和主动放入待安排的任务不会自动改变。", systemImage: "lock")
+            BuddyToggle(icon: "calendar", title: "灵活排程", caption: "预览可用空档，自动调整你已授权的任务", isOn: $flexible)
+            Label("已确认的时间和主动放入待安排的任务不会自动改变。可在任务编辑页允许自动调整。", systemImage: "lock")
                 .font(.footnote).foregroundStyle(BuddyStyle.muted)
+            if let last = store.autoPlanService.lastAppliedProposal, store.autoPlanService.enabled {
+                Button {
+                    undoing = true
+                    Task {
+                        let restored = await store.autoPlanService.undo(last)
+                        undoing = false
+                        store.toast(restored ? "已撤销最近一次自动排程" : "排程条件已变化，无法安全撤销。")
+                    }
+                } label: {
+                    Label("撤销最近一次自动排程", systemImage: "arrow.uturn.backward")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .disabled(undoing).buddyPaper().accessibilityIdentifier("hours.undoAutoPlan")
+            }
         } actions: {
             BuddyPrimary("保存时段", icon: "checkmark") {
                 store.openMinute = open
