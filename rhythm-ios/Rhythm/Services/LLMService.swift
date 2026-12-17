@@ -263,7 +263,8 @@ final class LLMService {
             createIntents: createIntents,
             updateIntents: updateIntents,
             rawUtterance: utterance,
-            confidence: 0.4
+            confidence: 0.4,
+            source: .device
         )
     }
     

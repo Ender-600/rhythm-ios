@@ -85,7 +85,8 @@ enum BuddyLocalParser {
             ))
         }
         guard !creates.isEmpty || !updates.isEmpty else { return nil }
-        return VoiceIntentResult(createIntents: creates, updateIntents: updates, rawUtterance: text, confidence: 0.5)
+        return VoiceIntentResult(createIntents: creates, updateIntents: updates, rawUtterance: text,
+                                 confidence: 0.5, source: .device)
     }
 
     /// A comma can separate two items (“面试，写周报”) or introduce a

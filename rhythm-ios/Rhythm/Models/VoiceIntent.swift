@@ -10,6 +10,13 @@ import Foundation
 
 // MARK: - Voice Intent Result (Top Level)
 
+/// Which parser produced the draft. Older servers may omit this information.
+enum IntentParseSource: String, Codable {
+    case llm
+    case backendFallback = "backend_fallback"
+    case device = "ios_fallback"
+}
+
 /// Represents all parsed intents from user's voice input
 /// A single utterance can contain multiple intents
 struct VoiceIntentResult: Codable {
@@ -24,6 +31,7 @@ struct VoiceIntentResult: Codable {
     
     /// Overall confidence score
     let confidence: Double
+    var source: IntentParseSource? = nil
     
     /// Whether any intents were parsed
     var hasIntents: Bool {
@@ -535,7 +543,8 @@ extension LLMIntentResponse {
             createIntents: createIntents,
             updateIntents: updateIntents,
             rawUtterance: rawUtterance,
-            confidence: confidence
+            confidence: confidence,
+            source: source.flatMap(IntentParseSource.init(rawValue:))
         )
     }
     
