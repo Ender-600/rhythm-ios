@@ -86,7 +86,7 @@ flowchart TD
 | --- | --- | --- |
 | [首页问候](../rhythm-ios/Rhythm/Views/Buddy/BuddyHome.swift) | [主动策略](../rhythm-ios/Rhythm/Services/ProactivePolicy.swift) 根据硬截止冲突、重要事项真实完成和多次主动推迟选一个话题。检查忙闲、免打扰、同日额度与用户响应 | 首版只在前台首页发起，晚点聊仅在有效期内重新评估 |
 | [本地通知](../rhythm-ios/Rhythm/Services/NotificationScheduler.swift) | 已撤下计划结束问候并清理旧通知。保留用户请求的提醒。[延后提醒](../rhythm-ios/Rhythm/Services/BuddyNotificationRouter.swift)不改变任务时间 | 锁屏主动话题尚未开启 |
-| [随记和偏好](../rhythm-ios/Rhythm/Views/Buddy/BuddyMemory.swift) | [BuddyNote](../rhythm-ios/Rhythm/Models/BuddyNote.swift) 存本机，可关联任务。开启「记住」后，下次点「有点累」可用所选的 15、30 或 45 分钟生成改期预览 | 休息建议以「现在和下一项可调整任务开始时间中较晚者」为起点。该选择独立于每项任务的排程缓冲，也没有按面试等场景区分 |
+| [随记和偏好](../rhythm-ios/Rhythm/Views/Buddy/BuddyMemory.swift) | [BuddyNote](../rhythm-ios/Rhythm/Models/BuddyNote.swift) 存本机。[场景偏好](../rhythm-ios/Rhythm/Services/PlanningMemory.swift) 独立记录明确同意的面试后间隔。录入修正或任务编辑中标记面试，在预览选择只改这次或以后沿用。在「我的记忆 → 排程偏好」可调整、暂停、删除 | 目前支持面试这一种场景。原有通用休息设置仍只影响手动点「有点累」 |
 | [专注完成](../rhythm-ios/Rhythm/Views/Buddy/Tasks/BuddyFocusView.swift) | 可修正实际用时、留一句话。[EventLogService](../rhythm-ios/Rhythm/Services/EventLogService.swift) 记录完成、延后、改期等行为 | 日志缺少对应的计划版本和决策依据。未计时可能记为 0，没有跨任务估时回路 |
 
 ### 2.4 数据在哪里
@@ -123,7 +123,7 @@ flowchart TD
 
 | 模块 | 现有基础 | v1.0 的职责与边界 |
 | --- | --- | --- |
-| Memory | `BuddyNote` 与一项通用休息设置 | 区分当下状态、原话和已确认偏好，保留来源、用途和失效条件 |
+| Memory | 本机随记、会话休息请求和明确授权的面试偏好 | 区分当下状态、原话和已确认偏好，保留来源、用途和失效条件 |
 | Context Builder | 解析请求已按意图筛选，见[上下文测试](../rhythm-ios/RhythmTests/ContextBuilderTests.swift) | 依据同一时刻的事实，按解析、排程、问候三种用途生成只读快照 |
 | AutoPlan | `AutoPlanEngine` 与 `BuddyAvailability` | 共用约束，返回前后差异、理由和排不下的项，计算过程不写库 |
 | Proactive Policy | [本机协调器](../rhythm-ios/Rhythm/Services/ProactiveCoordinator.swift) 与首页策略 | 统一决定静默、稍后再评估、首页展示或有条件通知 |
@@ -160,7 +160,7 @@ flowchart TD
     Say -.->|用户另选保存原话| Note["私人随记 · 可独立删除"]
 ```
 
-建议一条偏好至少包含 `id`、`scope`、`effect`、`source`、`confirmedAt`、`enabled`、`expiresAt` 和 `revision`。例如用户看到的是「面试后尽量空出 30 分钟」，程序读取的是 `scope = after(interview)` 和 `effect = preferredGap(30m)`。首版用用户确认的活动类型或系列 ID 匹配，无法确定类别就放过，避免一条面试偏好影响所有会议。
+当前首条偏好保存 `id`、`scope`、`minutes`、`source`、`confirmedAt`、`enabled`、`expiresAt` 和最近使用时间。私有存储带版本号，停用和清除使旧预览失效。[排程上下文](../rhythm-ios/Rhythm/Services/PlanningContext.swift) 只从显式面试标记、计划或实际结束时间生成休息建议。见[场景测试](../rhythm-ios/RhythmTests/PlanningMemoryTests.swift)。例如用户看到的是「面试后尽量空出 30 分钟」，程序读取的是 `scope = after(interview)` 和 `effect = preferredGap(30m)`。首版用用户确认的活动类型或系列 ID 匹配，无法确定类别就放过，避免一条面试偏好影响所有会议。
 
 - 一次推迟仅是一条事实。反复出现的模式可以产生待确认建议，不能直接升级为长期规则。
 - 在「我的记忆」里显示规则从哪里来、上次何时发挥作用，并提供改成 15 分钟、暂停、删除等操作。用户可以只保留偏好而不保留对话原文。

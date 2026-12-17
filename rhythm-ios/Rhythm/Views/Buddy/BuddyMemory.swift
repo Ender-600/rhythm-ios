@@ -270,6 +270,7 @@ struct BuddyInsight: View {
                     }
                 }
             }
+            InterviewPreferenceEditor()
             Text("建议依据").font(.subheadline.weight(.medium)).foregroundStyle(BuddyStyle.muted)
             Label("按你选择的休息长度查找空档，确认后才会调整。固定日程不会自动移动。", systemImage: "clock")
                 .padding(17).buddyCard(BuddyStyle.lemon)

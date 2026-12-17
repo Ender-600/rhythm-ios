@@ -36,6 +36,12 @@ struct BuddyTaskPlan: View {
         let snoozes: Int
         let snoozedAt: Date?
         let remember: Bool
+        let allowedWindows: [DateInterval]
+        let durationIsExplicit: Bool
+        let deadline: Date?
+        let deadlineIsHard: Bool
+        let isInterview: Bool
+        let status: TaskStatus
 
         init(_ item: RhythmTask, remember: Bool) {
             start = item.windowStart
@@ -47,6 +53,12 @@ struct BuddyTaskPlan: View {
             snoozes = item.snoozeCount
             snoozedAt = item.lastSnoozedAt
             self.remember = remember
+            allowedWindows = item.allowedWindows
+            durationIsExplicit = item.durationIsExplicit
+            deadline = item.deadline
+            deadlineIsHard = item.deadlineIsHard
+            isInterview = item.isInterview
+            status = item.status
         }
 
         var range: String {
@@ -64,6 +76,8 @@ struct BuddyTaskPlan: View {
             item.estimatedMinutes = estimate
             item.snoozeCount = snoozes
             item.lastSnoozedAt = snoozedAt
+            item.allowedWindows = allowedWindows
+            item.durationIsExplicit = durationIsExplicit
         }
     }
 
@@ -87,6 +101,12 @@ struct BuddyTaskPlan: View {
     @State private var choice: SnoozeOption?
     @State private var remember = true
     @State private var requestedMove = false
+    @State private var interview = false
+    @State private var restRequest: RestRequest?
+    @State private var memoryRevision: UUID?
+    @State private var usedPreferences: [UUID] = []
+    @State private var proposalAnchor: Date?
+    @State private var proposalIssue: AutoPlanIssue?
     @State private var greetingID: UUID?
     @State private var collision: BuddyBusyTime?
     @State private var alternative: Date?
@@ -218,6 +238,8 @@ struct BuddyTaskPlan: View {
     private func initialize() {
         original = Original(item, remember: store.remember)
         remember = store.remember
+        interview = item.isInterview
+        memoryRevision = store.memory.revision
         name = item.title
         notes = item.notes ?? ""
         priority = item.priority
@@ -247,6 +269,11 @@ struct BuddyTaskPlan: View {
             if !showConflictIfNeeded(schedule(from: date)) { move(.preview) }
             return
         }
+        if let rest = store.memory.rest, rest.targetID == item.id, rest.expiresAt > Date.now {
+            restRequest = rest
+            store.memory.rest = nil
+            remember = false
+        }
         guard store.flexible else {
             unavailableReason("灵活排程已关闭。可以手动设定时间，也可以先在设置中开启。")
             return
@@ -263,10 +290,14 @@ struct BuddyTaskPlan: View {
             setSlot(earliest, minutes: item.buddyDurationMinutes)
             if showConflictIfNeeded(available) { return }
         }
-        guard let proposed = available.available(from: earliest, minutes: item.buddyDurationMinutes, preserveStart: !schedulingFromInbox) else {
-            unavailableReason("未来七天的可安排时段里，没有足够长的空档。")
+        let proposal = available.proposal(from: earliest, minutes: item.buddyDurationMinutes, preserveStart: !schedulingFromInbox)
+        guard let proposed = proposal.windowStart else {
+            unavailableReason(proposal.issue == .deadlineConflict ? "截止前没有完整空档，请修改条件。" : "允许的时间里没有足够长的空档。")
             return
         }
+        proposalAnchor = earliest
+        usedPreferences = proposal.preferenceIDs
+        proposalIssue = proposal.issue
         setSlot(proposed, minutes: item.buddyDurationMinutes)
         move(.preview)
     }
@@ -298,6 +329,8 @@ struct BuddyTaskPlan: View {
     }
 
     private func choose(_ date: Date, option: SnoozeOption) {
+        proposalAnchor = nil
+        usedPreferences = []
         choice = option
         setSlot(date, minutes: item.buddyDurationMinutes)
         guard !showConflictIfNeeded(schedule(from: start)) else { return }
@@ -314,6 +347,9 @@ struct BuddyTaskPlan: View {
             return
         }
         choice = nil
+        proposalAnchor = nil
+        restRequest = nil
+        usedPreferences = []
         guard !showConflictIfNeeded(schedule(from: start)) else { return }
         move(.preview)
     }
@@ -349,7 +385,11 @@ struct BuddyTaskPlan: View {
         let hasSlot = !isEdit || scheduled
         let changed = hasSlot && (start != original.start || targetMinutes != item.buddyDurationMinutes)
         guard item.windowStart == original.start, item.windowEnd == original.end,
-              item.scheduleSource == original.source else {
+              item.scheduleSource == original.source, item.status == original.status,
+              item.allowedWindows == original.allowedWindows, item.deadline == original.deadline,
+              item.deadlineIsHard == original.deadlineIsHard, item.isInterview == original.isInterview,
+              item.buddyConfirmed == original.confirmed, item.estimatedMinutes == original.estimate,
+              (isEdit || memoryRevision == store.memory.revision) else {
             store.back()
             store.toast("安排已经变化，请重新确认。")
             return
@@ -358,11 +398,40 @@ struct BuddyTaskPlan: View {
             unavailableReason("任务状态已经变化，请回到详情重新查看。")
             return
         }
-        if changed, showConflictIfNeeded(schedule(from: start)) { return }
+        if changed {
+            if item.deadlineIsHard, let due = item.deadline, end > due {
+                issue = "无法在截止前完成，请另选时间。"
+                return
+            }
+            if let request = restRequest, request.expiresAt <= .now || store.task(request.activityID)?.isInterview != true {
+                unavailableReason("这条休息建议已失效，请重新查看日程。")
+                return
+            }
+            if let anchor = proposalAnchor {
+                let refreshed = schedule(from: anchor).proposal(from: anchor, minutes: targetMinutes, preserveStart: !schedulingFromInbox)
+                guard store.flexible, refreshed.windowStart == start, refreshed.preferenceIDs == usedPreferences,
+                      start >= (cal.dateInterval(of: .minute, for: .now)?.start ?? Date.now) else {
+                    unavailableReason("可用时间或偏好已经改变，请重新选择。")
+                    return
+                }
+            }
+            if showConflictIfNeeded(schedule(from: start)) { return }
+            if !item.allowedWindows.isEmpty && !item.allowedWindows.contains(where: { $0.start <= start && end <= $0.end }) {
+                // Only an explicit user edit can replace an earlier time restriction.
+                guard isEdit || source == .snooze || requestedMove else {
+                    unavailableReason("这项安排超出了你指定的时段。")
+                    return
+                }
+                item.allowedWindows = []
+            }
+            if targetMinutes != item.buddyDurationMinutes { item.durationIsExplicit = true }
+        }
         if isEdit {
             item.title = name
             item.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : notes
             item.priority = priority
+            item.isInterview = interview
+            if Int(minutes) != item.buddyDurationMinutes { item.durationIsExplicit = true }
         }
         if source == .snooze {
             item.snoozeCount += 1
@@ -390,7 +459,11 @@ struct BuddyTaskPlan: View {
         } else if changed {
             store.eventLogService.logTaskRescheduled(item)
         }
-        if reflectsPreference {
+        store.memory.recordUse(usedPreferences, at: .now)
+        if let rest = restRequest {
+            if remember { store.memory.confirm(minutes: rest.minutes, source: .restPreview) }
+            store.lastGreeting = rest.activityID.uuidString
+        } else if reflectsPreference {
             store.remember = remember
             if let greetingID { store.lastGreeting = greetingID.uuidString }
         }
@@ -414,7 +487,7 @@ struct BuddyTaskPlan: View {
         logChange(from: previousStart, until: previousEnd, restored: true)
         guard store.save([item]) else { return }
         store.eventLogService.logTaskRescheduled(item)
-        if reflectsPreference { store.remember = original.remember }
+        if reflectsPreference && restRequest == nil { store.remember = original.remember }
         if let old = original.start { store.showCalendar(old) }
         else { store.home(); store.push(.inbox) }
         let retained = original.start == nil && item.appleCalendarEventIdentifier != nil
@@ -451,6 +524,8 @@ private extension BuddyTaskPlan {
                         .keyboardType(.numberPad).accessibilityLabel("时长（分钟）")
                 }
             }
+            Toggle("标记为面试", isOn: $interview).tint(BuddyStyle.ink)
+                .accessibilityIdentifier("task.interview")
             label("优先级")
             HStack(spacing: 8) {
                 ForEach([TaskPriority.low, .normal, .urgent], id: \.self) { level in
@@ -621,6 +696,8 @@ private extension BuddyTaskPlan {
 
 private extension BuddyTaskPlan {
     var question: String {
+        if let rest = restRequest { return "面试后先歇 \(rest.minutes) 分钟，怎么样？" }
+        if !usedPreferences.isEmpty { return "按你的偏好，面试后留出休息时间。" }
         if schedulingFromInbox { return "这里刚好有空！" }
         guard reflectsPreference, case .suggest(let requested) = source else { return "换到这个时间，怎么样？" }
         guard start == requested else { return "下一个空档在这里，怎么样？" }
@@ -655,7 +732,15 @@ private extension BuddyTaskPlan {
             }
         }
         Spacer(minLength: 0)
-        if reflectsPreference {
+        if proposalIssue == .late || (item.deadline.map { end > $0 } ?? false) {
+            Text("此安排会超过原定截止时间").font(.footnote).foregroundStyle(.orange)
+        }
+        if let rest = restRequest {
+            Toggle("以后面试后也留 \(rest.minutes) 分钟", isOn: $remember)
+                .tint(BuddyStyle.ink).padding(18).buddyPaper()
+                .accessibilityIdentifier("plan.rememberInterview")
+            Text("关闭时只调整这一次，已有偏好保持不变。").font(.footnote)
+        } else if reflectsPreference {
             Toggle(isOn: $remember) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("记住我的偏好").font(.headline)

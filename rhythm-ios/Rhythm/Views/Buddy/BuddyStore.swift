@@ -24,6 +24,7 @@ final class BuddyStore {
     let authService: AuthService
     let syncService: SyncService
     let autoPlanService: AutoPlanService
+    let memory: PlanningMemory
     let defaults: UserDefaults
     private let isolated: Bool
     var path: [BuddyRoute] = []
@@ -82,6 +83,7 @@ final class BuddyStore {
         self.container = context.container
         self.context = context
         self.defaults = defaults
+        self.memory = PlanningMemory(defaults: defaults)
         self.isolated = isolated
         notificationScheduler.isolated = isolated
         let auth = AuthService()
@@ -112,6 +114,10 @@ final class BuddyStore {
         lastGreeting = defaults.string(forKey: "buddy.lastGreeting")
         calendarService.readingEnabled = calendarEnabled
         autoPlanService.updateExportedEvents = exportEnabled
+        autoPlanService.preferredGaps = { [weak self] tasks, now in
+            guard let self else { return [] }
+            return ContextBuilder.recoveryGaps(tasks: tasks, memory: self.memory, now: now)
+        }
         configurePlanner()
         if !isolated {
             notificationRouter.store = self
@@ -131,6 +137,7 @@ final class BuddyStore {
 
     func refreshPermissions() {
         calendarService.refreshAuthorizationStatus()
+        autoPlanService.retryCalendarUpdates()
         Task {
             await speechService.checkPermissions()
             await notificationScheduler.checkAuthorization()
@@ -296,6 +303,7 @@ final class BuddyStore {
         do {
             try context.delete(model: BuddyNote.self)
             try context.save()
+            memory.clear(at: .now)
             proactiveCoordinator.reset(at: .now)
             lastGreeting = nil
             remember = false

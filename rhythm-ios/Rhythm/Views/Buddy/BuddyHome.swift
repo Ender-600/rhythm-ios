@@ -29,7 +29,18 @@ extension BuddyStore {
             toast("今天没有可以挪动的任务。固定日程保持不变。")
             return
         }
-        let target = max(now, start).addingTimeInterval(Double(remember ? bufferMinutes : 15) * 60)
+        let target: Date
+        memory.rest = nil
+        if let activity, activity.isInterview, let end = activity.completedAt, activity.skippedAt == nil {
+            let minutes = memory.active(at: now)?.minutes ?? 30
+            target = max(now, start, end.addingTimeInterval(Double(minutes) * 60))
+            guard target > start else { toast("面试后的休息时间已经留好了。"); return }
+            memory.rest = RestRequest(activityID: activity.id, targetID: item.id, minutes: minutes,
+                                      expiresAt: now.addingTimeInterval(3600),
+                                      interactionID: proactiveCoordinator.recentInteractionID(taskID: activity.id))
+        } else {
+            target = max(now, start).addingTimeInterval(Double(remember ? bufferMinutes : 15) * 60)
+        }
         push(.proposal(item.id, target))
     }
 }
