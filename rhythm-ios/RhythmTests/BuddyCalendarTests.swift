@@ -94,6 +94,36 @@ struct BuddyCalendarTests {
         #expect(empty.events.isEmpty)
     }
 
+    @Test func scopeFiltersBothSearchAndDaysWhilePreservingCategoryAndExportRules() throws {
+        let start = try date(17, 23), finish = try date(18, 1)
+        let task = RhythmTask(title: "准备面试", windowStart: start, windowEnd: finish, itemType: .task, movePolicy: .fixed)
+        task.appleCalendarEventIdentifier = "exported-task"
+        let interview = RhythmTask(title: "面试", windowStart: start, windowEnd: finish, itemType: .event)
+        let inbox = RhythmTask(title: "写周报", windowStart: start, windowEnd: finish, itemType: .task)
+        inbox.buddyInbox = true
+        let external = [
+            AppleCalendarEvent(id: "exported-task", title: task.title, startDate: start, endDate: finish, calendarTitle: "本机"),
+            AppleCalendarEvent(id: "other", title: "晚会", startDate: start, endDate: finish, calendarTitle: "订阅")
+        ]
+        let enabled = BuddyCalendarCategory.work.bit | BuddyCalendarCategory.system.bit
+        func filtered(_ scope: ItemType?, _ categories: Int) -> BuddyCalendarIndex {
+            BuddyCalendarIndex(tasks: [task, interview, inbox], systemEvents: external, filter: categories, scope: scope)
+        }
+        let all = filtered(nil, enabled)
+        let events = filtered(.event, enabled)
+        let tasks = filtered(.task, enabled)
+        #expect(all.events.count == 3)
+        #expect(Set(events.events.map(\.title)) == ["面试", "晚会"])
+        #expect(tasks.events.map(\.taskID) == [task.id])
+        for day in [start, finish] {
+            #expect(events[day] == events.events)
+            #expect(tasks[day] == tasks.events)
+        }
+        #expect(filtered(.event, BuddyCalendarCategory.work.bit).events.map(\.taskID) == [interview.id])
+        #expect(filtered(.event, BuddyCalendarCategory.system.bit).events.map(\.title) == ["晚会"])
+        #expect(filtered(.task, BuddyCalendarCategory.system.bit).events.isEmpty)
+    }
+
     @Test func fixedTasksLocalEventsAndAppleEventsKeepDistinctActions() throws {
         let start = try date(17, 13), end = try date(17, 14)
         let task = RhythmTask(title: "准备面试", windowStart: start, windowEnd: end, itemType: .task, movePolicy: .fixed)

@@ -3,6 +3,26 @@ import SwiftData
 import SwiftUI
 import UserNotifications
 
+enum BuddyTab: String, CaseIterable {
+    case chat, tasks, calendar
+
+    var title: String {
+        switch self {
+        case .chat: "搭子"
+        case .tasks: "任务"
+        case .calendar: "日历"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .chat: "bubble.left.and.bubble.right.fill"
+        case .tasks: "checklist"
+        case .calendar: "calendar"
+        }
+    }
+}
+
 enum BuddyRoute: Hashable {
     case welcome, permissions, empty, inbox, search, calendar
     case detail(UUID), edit(UUID), snooze(UUID), proposal(UUID, Date), focus(UUID), rest
@@ -29,6 +49,7 @@ final class BuddyStore {
     let defaults: UserDefaults
     private let isolated: Bool
     var path: [BuddyRoute] = []
+    var tab: BuddyTab = .chat
     var captureDraft = ""
     var calendarEventID: UUID?
     var calendarDate = Date.now
@@ -210,7 +231,10 @@ final class BuddyStore {
     }
     private var notificationsRefresh: Task<Void, Never>?
 
-    func home() { path.removeAll() }
+    func home() {
+        tab = .chat
+        path.removeAll()
+    }
     func push(_ route: BuddyRoute) { path.append(route) }
     func back() { if !path.isEmpty { path.removeLast() } }
     func showCalendar(_ date: Date, mode: String = "single") {

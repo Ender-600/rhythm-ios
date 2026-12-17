@@ -218,7 +218,7 @@ private struct MonthGrid: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(BuddyDates.long(day))，\(list.isEmpty ? "没有日程" : "\(list.count) 项日程")")
+        .accessibilityLabel("\(BuddyDates.long(day))，\(list.isEmpty ? "没有" : "\(list.count) 项")\(index.kindLabel)")
         .accessibilityAddTraits(day == BuddyDates.day(selected) ? .isSelected : [])
         .accessibilityIdentifier(BuddyDates.month(selected) == month
             ? "calendar.date.\(BuddyDates.number(.day, day))" : "calendar.date.\(BuddyDates.label(day, year: true))")
@@ -355,7 +355,7 @@ struct BuddyCalendarMonthList: View {
             ScrollView {
                 LazyVStack(spacing: 4) {
                     if index[selected].isEmpty {
-                        Text("没有日程").font(.subheadline).foregroundStyle(BuddyCalendarColor.muted).padding()
+                        Text("没有\(index.kindLabel)").font(.subheadline).foregroundStyle(BuddyCalendarColor.muted).padding()
                     }
                     ForEach(index[selected]) { item in
                         BuddyCalendarRow(item: item, select: open, compact: true)

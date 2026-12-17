@@ -73,7 +73,7 @@ final class BuddyCalendarUITests: XCTestCase {
         snapshot("calendar-week")
         XCUIDevice.shared.orientation = .portrait
         tap(app.buttons["calendar.back"])
-        tap(app.buttons["calendar.home"])
+        tap(app.buttons["buddy.chat"])
         XCTAssertTrue(app.buttons["buddy.calendar"].waitForExistence(timeout: 5))
     }
 
@@ -109,7 +109,7 @@ final class BuddyCalendarUITests: XCTestCase {
         findEntry("LakePark")
         XCTAssertTrue(app.staticTexts["LakePark"].waitForExistence(timeout: 5))
         tap(app.buttons["calendar.closeEvent"])
-        tap(app.buttons["calendar.home"])
+        tap(app.buttons["buddy.chat"])
         XCTAssertTrue(app.buttons["buddy.calendar"].waitForExistence(timeout: 5))
     }
 

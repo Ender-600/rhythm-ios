@@ -20,6 +20,7 @@ private enum CalendarPanel: Identifiable {
 }
 
 struct BuddyCalendarView: View {
+    let standalone: Bool
     @Environment(BuddyStore.self) private var store
     @Environment(CaptureShortcutRouter.self) private var shortcuts
     @Environment(\.scenePhase) private var phase
@@ -29,6 +30,7 @@ struct BuddyCalendarView: View {
     @Query private var tasks: [RhythmTask]
     private static let filterKey = "buddy.calendar.filter.v1"
     @State private var filter = BuddyCalendarCategory.allCases.reduce(0) { $0 | $1.bit }
+    @State private var scope: ItemType?
     @State private var systemEvents: [AppleCalendarEvent] = []
     @State private var reload = 0
     @State private var focusRevision = 0
@@ -40,6 +42,10 @@ struct BuddyCalendarView: View {
     @State private var dayStart: CGFloat?
     @State private var weekStart: CGFloat?
     @State private var pendingTask: UUID?
+
+    init(standalone: Bool = false) {
+        self.standalone = standalone
+    }
 
     private var selected: Date { store.calendarDate }
     private var portrait: BuddyCalendarMode { BuddyCalendarMode(rawValue: store.calendarMode) ?? .stacked }
@@ -56,13 +62,13 @@ struct BuddyCalendarView: View {
 
     private var queryKey: LoadKey {
         let searching = panel?.id == "search"
-        let loading = canRead && filter & BuddyCalendarCategory.system.bit != 0 && (portrait != .year || searching)
+        let loading = scope != .task && canRead && filter & BuddyCalendarCategory.system.bit != 0 && (portrait != .year || searching)
         return LoadKey(enabled: loading, month: BuddyDates.month(selected),
                        radius: searching || portrait == .agenda ? 12 : 3, revision: reload)
     }
 
     var body: some View {
-        let items = BuddyCalendarIndex(tasks: tasks, systemEvents: canRead ? systemEvents : [], filter: filter)
+        let items = BuddyCalendarIndex(tasks: tasks, systemEvents: canRead ? systemEvents : [], filter: filter, scope: scope)
         let key = queryKey
         GeometryReader { proxy in
             let landscape = vertical == .compact || (horizontal == .regular && proxy.size.width > proxy.size.height)
@@ -71,10 +77,13 @@ struct BuddyCalendarView: View {
             ZStack(alignment: .topTrailing) {
                 VStack(spacing: 0) {
                     header(mode, width: proxy.size.width)
+                    if !wide || proxy.size.width < 640 {
+                        scopeBar(mode, width: proxy.size.width)
+                    }
                     content(mode, items)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .id("\(mode.rawValue)-\(focusRevision)")
-                    if !wide { footer(mode) }
+                    if !wide && !standalone { footer(mode) }
                 }
                 .accessibilityHidden(showMenu)
                 if showMenu {
@@ -95,12 +104,14 @@ struct BuddyCalendarView: View {
             if let stored = store.defaults.object(forKey: Self.filterKey) as? Int { filter = stored }
         }
         .onChange(of: store.calendarEventID, initial: true) { _, id in
-            guard let id else { return }
+            // A notification may push a second calendar over the selected tab.
+            guard let id, !standalone || store.path.isEmpty else { return }
             store.calendarEventID = nil
             guard let task = store.task(id), let item = BuddyCalendarItem.local(task), item.isLocalEvent else {
                 store.toast("暂时找不到这项活动。")
                 return
             }
+            if scope == .task { scope = nil }
             panel = .event(item)
         }
         .onChange(of: filter) { _, value in store.defaults.set(value, forKey: Self.filterKey) }
@@ -217,10 +228,82 @@ struct BuddyCalendarView: View {
             .accessibilityIdentifier("calendar.today")
     }
 
+    private var scopePicker: some View {
+        HStack(spacing: 6) {
+            scopeButton(nil)
+            scopeButton(.event)
+            scopeButton(.task)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("日历内容")
+    }
+
+    private func scopeButton(_ type: ItemType?) -> some View {
+        let selected = scope == type
+        return Button {
+            guard scope != type else { return }
+            scope = type
+        } label: {
+            Text(type?.label ?? "全部")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 38)
+                .foregroundStyle(selected ? Color.white : BuddyCalendarColor.muted)
+                .background(selected ? BuddyCalendarColor.ink : Color.white.opacity(0.58), in: Capsule())
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+        }
+        .accessibilityIdentifier("calendar.scope." + (type?.rawValue ?? "all"))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func scopeBar(_ mode: BuddyCalendarMode, width: CGFloat) -> some View {
+        HStack(spacing: 5) {
+            scopePicker
+            if standalone && mode != .week {
+                Button("今天", action: today)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(width: 44, height: 44)
+                    .accessibilityIdentifier("calendar.today")
+                BuddyCircle("line.3.horizontal.decrease", "筛选日历分类") { panel = .filters }
+                    .accessibilityIdentifier("calendar.filters")
+                let year = mode == .year
+                BuddyCircle(year ? "calendar" : "rectangle.landscape.rotate", year ? "月视图" : "横屏周视图") {
+                    if year { switchMode(monthMode) } else { rotate(toWeek: true) }
+                }.accessibilityIdentifier("calendar.orientation")
+            }
+        }
+        .padding(.horizontal, width < 350 ? 8 : 20)
+        .padding(.bottom, 4)
+    }
+
     private func header(_ mode: BuddyCalendarMode, width: CGFloat) -> some View {
         let week = mode == .week
+        let dateLabel = mode.isMonth ? "\(BuddyDates.number(.year, selected))年" : "\(BuddyDates.number(.month, selected))月"
         return HStack(spacing: 8) {
-            if week {
+            if standalone {
+                Text("日历").font(week ? .title.bold() : .largeTitle.bold()).lineLimit(1).minimumScaleFactor(0.6)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("calendar.heading")
+                if week {
+                    BuddyCircle("rectangle.portrait.rotate", "切换竖屏") { rotate(toWeek: false) }
+                        .accessibilityIdentifier("calendar.weekBack")
+                } else if mode != .year {
+                    Button { switchMode(mode.isMonth ? .year : monthMode) } label: {
+                        HStack(spacing: 4) {
+                            Text(dateLabel)
+                            Image(systemName: "chevron.down").font(.caption.bold())
+                        }
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(BuddyCalendarColor.muted)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(.rect)
+                    }
+                    .accessibilityHint(mode.isMonth ? "查看全年" : "查看整月")
+                    .accessibilityIdentifier("calendar.back")
+                }
+            } else if week {
                 backButton("竖屏", id: "calendar.weekBack") { rotate(toWeek: false) }
             } else if mode == .year {
                 Button(action: store.home) {
@@ -232,11 +315,14 @@ struct BuddyCalendarView: View {
                     .frame(minHeight: 44)
                 }
             } else {
-                backButton(mode.isMonth ? "\(BuddyDates.number(.year, selected))年" : "\(BuddyDates.number(.month, selected))月") {
+                backButton(dateLabel) {
                     switchMode(mode.isMonth ? .year : monthMode)
                 }
             }
             Spacer(minLength: 0)
+            if week && width >= 640 {
+                scopePicker.frame(maxWidth: 235)
+            }
             if week && width >= 550 {
                 let first = BuddyDates.monday(selected)
                 Text(BuddyDates.label(first) + " – " + BuddyDates.label(BuddyDates.adding(.day, 6, to: first)))
@@ -267,8 +353,8 @@ struct BuddyCalendarView: View {
             .accessibilityLabel("新建活动")
             .accessibilityIdentifier("calendar.add")
         }
-        .padding(.horizontal, week ? 3 : 15)
-        .frame(height: week ? 48 : 59)
+        .padding(.horizontal, week ? 3 : (width < 350 ? 8 : 20))
+        .frame(height: week ? 48 : (standalone ? 67 : 59))
     }
 
     private func backButton(_ label: String, id: String = "calendar.back", action: @escaping () -> Void) -> some View {
@@ -297,7 +383,7 @@ struct BuddyCalendarView: View {
             todayButton
             Spacer(minLength: 1)
             Button { panel = .filters } label: {
-                Label("日历", systemImage: "square.3.layers.3d").frame(minHeight: 44)
+                Label("分类", systemImage: "square.3.layers.3d").frame(minHeight: 44)
             }.accessibilityIdentifier("calendar.filters")
             Spacer(minLength: 1)
             Button {
@@ -379,12 +465,14 @@ struct BuddyCalendarView: View {
         case .filters:
             BuddyCalendarFilters(filter: $filter, systemEnabled: canRead)
         case .search:
-            BuddyCalendarSearch(events: items.events, selected: selected, includesSystem: queryKey.enabled, open: open)
+            BuddyCalendarSearch(events: items.events, kindLabel: items.kindLabel, selected: selected,
+                                includesSystem: queryKey.enabled, open: open)
         case .event(let item):
             BuddyCalendarDetail(item: item) { current in panel = .editor(current, current.start) }
         case let .editor(item, date):
             BuddyCalendarEditor(item: item, date: date) { date, category in
                 filter |= category.bit
+                if scope == .task { scope = nil }
                 select(date)
                 focusRevision += 1
                 panel = nil

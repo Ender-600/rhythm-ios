@@ -301,7 +301,7 @@ private struct BuddyTaskDetail: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            BuddyHeader("日程详情") {
+            BuddyHeader("任务详情") {
                 BuddyCircle("pencil", "编辑任务") { store.push(.edit(item.id)) }
                     .accessibilityIdentifier("task.edit")
             }
@@ -343,7 +343,7 @@ private struct BuddyTaskDetail: View {
                 .frame(width: 68, height: 68)
                 .background(BuddyStyle.lemon, in: RoundedRectangle(cornerRadius: 23))
                 .rotationEffect(.degrees(-7))
-            Text(item.status == .done ? "已完成" : item.movePolicy.label)
+            Text(item.status == .done ? (item.skippedAt == nil ? "已完成" : "已跳过") : item.movePolicy.label)
                 .font(.subheadline).foregroundStyle(BuddyStyle.muted)
             Text(item.title).font(.system(size: 25, weight: .bold)).multilineTextAlignment(.center)
             GeometryReader { strip in

@@ -8,7 +8,7 @@ struct BuddyCalendarFilters: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("日历")
+                Text("日历分类")
                 Spacer()
                 Button("完成") { dismiss() }.frame(minHeight: 44)
             }
@@ -45,6 +45,7 @@ struct BuddyCalendarFilters: View {
 struct BuddyCalendarSearch: View {
     @Environment(\.dismiss) private var dismiss
     let events: [BuddyCalendarItem]
+    let kindLabel: String
     let selected: Date
     let includesSystem: Bool
     let open: (BuddyCalendarItem) -> Void
@@ -68,7 +69,7 @@ struct BuddyCalendarSearch: View {
             HStack(spacing: 10) {
                 HStack {
                     Image(systemName: "magnifyingglass")
-                    TextField("搜索日程", text: $query)
+                    TextField("搜索\(kindLabel)", text: $query)
                         .focused($active)
                         .submitLabel(.search)
                         .accessibilityIdentifier("calendar.searchField")
@@ -106,7 +107,7 @@ struct BuddyCalendarSearch: View {
                         }
                     }
                     if groups.isEmpty {
-                        Text(query.isEmpty ? "还没有日程" : "没有匹配的日程")
+                        Text(query.isEmpty ? "还没有\(kindLabel)" : "没有匹配的\(kindLabel)")
                             .foregroundStyle(BuddyCalendarColor.muted).padding()
                     }
                 }

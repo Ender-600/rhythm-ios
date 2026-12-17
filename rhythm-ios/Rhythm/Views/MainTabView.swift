@@ -10,7 +10,7 @@ struct MainTabView: View {
         @Bindable var store = store
         NavigationStack(path: $store.path) {
             Group {
-                if store.onboarded { BuddyHome() }
+                if store.onboarded { BuddyTabs() }
                 else { BuddyWelcome() }
             }
             .buddyPage()
@@ -66,6 +66,46 @@ struct MainTabView: View {
         case .account: BuddyAccount()
         case .inbox, .detail, .edit, .snooze, .proposal, .focus, .rest:
             buddyTaskDestination(route)
+        }
+    }
+}
+
+private struct BuddyTabs: View {
+    @Environment(BuddyStore.self) private var store
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Group {
+                switch store.tab {
+                case .chat: BuddyHome()
+                case .tasks: BuddyTaskList()
+                case .calendar: BuddyCalendarView(standalone: true)
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack(spacing: 5) {
+                ForEach(BuddyTab.allCases, id: \.self) { tab in
+                    let selected = tab == store.tab
+                    Button {
+                        store.tab = tab
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: tab.symbol).font(.system(size: 17, weight: .medium))
+                            Text(tab.title).font(.subheadline.weight(.semibold))
+                        }
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(selected ? .white : BuddyStyle.muted)
+                        .background(selected ? BuddyStyle.ink : .clear, in: Capsule())
+                        .contentShape(Capsule())
+                    }
+                    .accessibilityIdentifier("buddy." + tab.rawValue)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .padding(5).background(.white.opacity(0.94), in: Capsule())
+            .shadow(color: BuddyStyle.ink.opacity(0.06), radius: 9, y: 3)
+            .frame(maxWidth: 490)
+            .padding(.horizontal, 16).padding(.vertical, 6)
         }
     }
 }

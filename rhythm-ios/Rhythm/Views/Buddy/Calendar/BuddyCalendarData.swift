@@ -180,26 +180,34 @@ struct BuddyCalendarItem: Identifiable, Hashable {
 struct BuddyCalendarIndex {
     let events: [BuddyCalendarItem]
     let byDay: [Date: [BuddyCalendarItem]]
+    let scope: ItemType?
+    var kindLabel: String { scope?.label ?? "日程" }
 
-    init(tasks: [RhythmTask], systemEvents: [AppleCalendarEvent], filter: Int) {
+    init(tasks: [RhythmTask], systemEvents: [AppleCalendarEvent], filter: Int, scope: ItemType? = nil) {
         var visible: [BuddyCalendarItem] = []
         var exported = Set<String>()
         for task in tasks {
-            // Hiding a category must hide its exported Apple copy too.
+            // A hidden task must not reappear as an external event in the event-only view.
             if let id = task.appleCalendarEventIdentifier { exported.insert(id) }
+            guard scope == nil || scope == task.itemType else { continue }
             if let item = BuddyCalendarItem.local(task), filter & item.category.bit != 0 {
                 visible.append(item)
             }
         }
-        if filter & BuddyCalendarCategory.system.bit != 0 {
+        if scope != .task, filter & BuddyCalendarCategory.system.bit != 0 {
             for event in systemEvents where !exported.contains(event.id) {
                 visible.append(.system(event))
             }
         }
-        self.init(visible)
+        self.init(visible, scope: scope)
     }
 
     init(_ items: [BuddyCalendarItem]) {
+        self.init(items, scope: nil)
+    }
+
+    private init(_ items: [BuddyCalendarItem], scope: ItemType?) {
+        self.scope = scope
         let cal = BuddyDates.calendar
         events = items.sorted {
             if $0.start != $1.start { return $0.start < $1.start }

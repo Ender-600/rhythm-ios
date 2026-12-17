@@ -39,7 +39,7 @@ struct BuddyCalendarAgenda: View {
                             .contentShape(.rect)
                         }
                         if index[day].isEmpty {
-                            Text("没有日程").font(.subheadline).foregroundStyle(BuddyCalendarColor.muted).padding()
+                            Text("没有\(index.kindLabel)").font(.subheadline).foregroundStyle(BuddyCalendarColor.muted).padding()
                         }
                         ForEach(index[day]) { item in
                             BuddyCalendarRow(item: item, select: open)
@@ -105,6 +105,16 @@ struct BuddyCalendarDay: View {
             CalendarTimeline(dates: dates, selected: selected, gutter: gutter, index: index,
                              hourHeight: $hourHeight, startHour: $startHour, open: open, create: create)
                 .background(.white)
+                .overlay(alignment: .top) {
+                    if index.scope != nil, dates.allSatisfy({ index[$0].isEmpty }) {
+                        Text("没有匹配的\(index.kindLabel)")
+                            .font(.subheadline).foregroundStyle(BuddyCalendarColor.muted)
+                            .padding(.horizontal, 14).padding(.vertical, 6)
+                            .background(.white, in: Capsule())
+                            .padding(.top, 12)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .clipShape(RoundedRectangle(cornerRadius: week ? 12 : 21))
                 .padding(.horizontal, week ? 0 : 3)
                 .buddyCalendarSwipe { move($0 * (week ? 7 : 1)) }

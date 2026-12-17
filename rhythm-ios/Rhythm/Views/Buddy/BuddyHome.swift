@@ -145,7 +145,6 @@ struct BuddyHome: View {
             BuddyCircle(store.quietToday ? "bell.slash" : "slider.horizontal.3", "偏好设置") {
                 store.push(.settings)
             }.accessibilityIdentifier("buddy.settings")
-            BuddyCircle("calendar", "查看日程") { store.push(.calendar) }.accessibilityIdentifier("buddy.calendar")
         }.padding(.top, 7)
     }
 
