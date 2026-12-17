@@ -2,14 +2,15 @@ import json
 import os
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
+from pydantic import ValidationError
 
 from app.models import CreateTask, ParseRequest, ParseResponse, UpdateTask
 from app.prompts import build_system_prompt, build_user_prompt
+from app.time_intent import parse_timing
 
 
 class LLMProviderError(RuntimeError):
@@ -46,7 +47,7 @@ class LLMClient:
         return bool(self.settings.api_key)
 
     async def parse_utterance(self, request: ParseRequest) -> ParseResponse:
-        now = _current_time(request.timezone)
+        now = request.now()
 
         if not self.is_configured:
             return fallback_parse(request, now)
@@ -66,7 +67,10 @@ class LLMClient:
         parsed.setdefault("update_tasks", [])
         parsed.setdefault("confidence", 0.7)
         parsed["source"] = "llm"
-        return ParseResponse(**parsed)
+        try:
+            return ParseResponse.model_validate(parsed)
+        except (ValidationError, OverflowError) as error:
+            raise LLMProviderError("LLM returned invalid task data") from error
 
     def _build_chat_payload(
         self,
@@ -100,12 +104,12 @@ class LLMClient:
             async with httpx.AsyncClient(timeout=self.settings.timeout_seconds) as client:
                 response = await client.post(url, headers=headers, json=payload)
         except httpx.HTTPError as error:
-            raise LLMProviderError(f"LLM provider request failed: {error}") from error
+            raise LLMProviderError("LLM provider request failed") from error
 
         if response.status_code >= 400:
-            raise LLMProviderError(
-                f"LLM provider returned {response.status_code}: {response.text[:500]}"
-            )
+            if response.status_code in (400, 422) and "response_format" in response.text:
+                raise LLMProviderError("Unsupported response_format")
+            raise LLMProviderError(f"LLM provider returned {response.status_code}")
 
         try:
             return response.json()
@@ -114,7 +118,7 @@ class LLMClient:
 
 
 def fallback_parse(request: ParseRequest, now: datetime | None = None) -> ParseResponse:
-    now = now or _current_time(request.timezone)
+    now = now or request.now()
     create_tasks: list[CreateTask] = []
     update_tasks: list[UpdateTask] = []
 
@@ -124,22 +128,17 @@ def fallback_parse(request: ParseRequest, now: datetime | None = None) -> ParseR
             update_tasks.append(update)
             continue
 
-        title = _fallback_title(segment)
-        if title:
-            schedule_description, schedule_start, schedule_end, is_flexible = _fallback_schedule(
-                segment,
-                now,
+        parsed = parse_timing(segment, now)
+        title = _fallback_title(parsed.title) or segment
+        create_tasks.append(
+            CreateTask(
+                title=title,
+                schedule_description=parsed.description,
+                schedule_start=parsed.start,
+                priority=_fallback_priority(segment),
+                **parsed.timing.model_dump(),
             )
-            create_tasks.append(
-                CreateTask(
-                    title=title,
-                    schedule_description=schedule_description,
-                    schedule_start=schedule_start,
-                    schedule_end=schedule_end,
-                    priority=_fallback_priority(segment),
-                    is_flexible=is_flexible,
-                )
-            )
+        )
 
     if not create_tasks and not update_tasks:
         create_tasks.append(
@@ -157,14 +156,6 @@ def fallback_parse(request: ParseRequest, now: datetime | None = None) -> ParseR
     )
 
 
-def _current_time(timezone: str) -> datetime:
-    try:
-        tz = ZoneInfo(timezone)
-    except ZoneInfoNotFoundError:
-        tz = ZoneInfo("UTC")
-    return datetime.now(tz)
-
-
 def _extract_message_content(data: dict[str, Any]) -> str:
     try:
         return data["choices"][0]["message"]["content"]
@@ -173,6 +164,8 @@ def _extract_message_content(data: dict[str, Any]) -> str:
 
 
 def _parse_json_object(content: str) -> dict[str, Any]:
+    if not isinstance(content, str):
+        raise LLMProviderError("LLM response contained no text")
     text = content.strip()
 
     if text.startswith("```"):
@@ -196,7 +189,10 @@ def _parse_json_object(content: str) -> dict[str, Any]:
 
 
 def _split_segments(text: str) -> list[str]:
-    pattern = r"\s+(?:and|then|also)\s+|[,，]\s*(?:then|and)?\s*|然后|还要|顺便|另外|同时|接着|并且"
+    pattern = (
+        r"\s+(?:and|then|also)\s+|[,，](?!\s*(?:必须|最晚|务必|截止|不得晚于|尽量|must by))"
+        r"\s*(?:then|and)?\s*|[。;；\n]|然后|还要|顺便|另外|同时|接着|并且"
+    )
     return [
         part.strip()
         for part in re.split(pattern, text, flags=re.IGNORECASE)
@@ -205,113 +201,66 @@ def _split_segments(text: str) -> list[str]:
 
 
 def _fallback_update(segment: str, now: datetime) -> UpdateTask | None:
-    lowered = segment.lower()
-    mappings = [
-        (["done", "finished", "complete", "completed", "完成", "做完"], "task_completed"),
-        (["pause", "stop", "暂停"], "task_paused"),
-        (["resume", "continue", "继续"], "task_resumed"),
-        (["skip", "not today", "跳过", "今天不做"], "task_skipped"),
-        (["delete", "remove", "cancel", "删除", "取消"], "task_deleted"),
-        (["snooze", "later", "remind me later", "稍后", "等会"], "task_snoozed"),
-        (["reschedule", "move to", "改到", "推迟"], "task_rescheduled"),
-        (["start", "begin", "开始"], "task_started"),
-    ]
+    # The original target's time is a filter. The new time never is.
+    move = re.search(
+        r"往后推|向后推|往后挪|推迟到?|延后|延迟|改到|移到|改成|稍后|等会|"
+        r"\b(?:reschedule|move|snooze|later)\b", segment, re.I,
+    )
+    if move:
+        original = segment[:move.start()]
+        destination = segment[move.end():]
+        if not original.strip() and re.search(r"\bto\b", destination, re.I):
+            original, destination = re.split(r"\bto\b", destination, 1, flags=re.I)
+        parsed = parse_timing(destination, now)
+        target = _fallback_title(original or parsed.title)
+        snooze = parsed.timing.time_kind == "unscheduled" and not parsed.timing.deadline
+        delay = None
+        if snooze:
+            delay = parsed.timing.duration_minutes or 30
+            parsed.timing.duration_minutes = None
+        return UpdateTask(
+            action="task_snoozed" if snooze else "task_rescheduled",
+            target_description=target or segment,
+            title_keywords=_fallback_keywords(target),
+            time_reference=_fallback_time_reference(original),
+            is_multiple=_is_multiple_reference(segment),
+            snooze_duration=delay,
+            new_schedule_description=parsed.description,
+            new_schedule_start=parsed.start,
+            **parsed.timing.model_dump(),
+        )
 
-    for keywords, action in mappings:
-        if any(keyword in lowered for keyword in keywords):
-            schedule_description, schedule_start, schedule_end, _ = _fallback_schedule(
-                segment,
-                now,
-            )
+    command = _fallback_title(segment)
+    mappings = [
+        (r"done|finished|completed?|完成|做完", "task_completed"),
+        (r"pause|stop|暂停", "task_paused"),
+        (r"resume|continue|继续", "task_resumed"),
+        (r"skip|not today|跳过|今天不做", "task_skipped"),
+        (r"delete|remove|cancel|删除|取消", "task_deleted"),
+        (r"start|begin|开始", "task_started"),
+    ]
+    for pattern, action in mappings:
+        match = re.match(rf"(?:{pattern})(?![A-Za-z])", command, re.I)
+        if match:
+            target = command[match.end():].strip()
             return UpdateTask(
-                action=action,  # type: ignore[arg-type]
-                target_description=segment,
-                title_keywords=_fallback_keywords(segment),
+                action=action,
+                target_description=target or segment,
+                title_keywords=_fallback_keywords(target),
                 time_reference=_fallback_time_reference(segment),
                 is_multiple=_is_multiple_reference(segment),
-                snooze_duration=30 if action == "task_snoozed" else None,
-                new_schedule_description=(
-                    schedule_description if action == "task_rescheduled" else None
-                ),
-                new_schedule_start=schedule_start if action == "task_rescheduled" else None,
-                new_schedule_end=schedule_end if action == "task_rescheduled" else None,
             )
-
     return None
 
 
 def _fallback_title(text: str) -> str:
-    title = text.strip()
-    filler_words = [
-        "remind me to",
-        "add a task to",
-        "add task to",
-        "add",
-        "please",
-        "帮我安排",
-        "安排",
-        "提醒我",
-        "添加一个",
-        "添加",
-        "新增",
-        "我要",
-        "要",
-    ]
-    time_words = [
-        "tonight",
-        "this evening",
-        "tomorrow morning",
-        "tomorrow",
-        "this afternoon",
-        "later",
-        "今晚",
-        "明天早上",
-        "明早",
-        "明天",
-        "今天下午",
-        "下午",
-        "稍后",
-        "等会",
-    ]
-
-    for word in filler_words + time_words:
-        title = re.sub(re.escape(word), "", title, flags=re.IGNORECASE)
-
-    title = re.sub(r"\s+", " ", title).strip(" ，,。.!?")
-    return title[:60]
-
-
-def _fallback_schedule(text: str, now: datetime) -> tuple[str | None, str | None, str | None, bool]:
-    lowered = text.lower()
-
-    if any(token in lowered for token in ["tonight", "this evening", "今晚", "晚上"]):
-        start = _with_time(now, 19)
-        end = _with_time(now, 22)
-        if end < now:
-            start += timedelta(days=1)
-            end += timedelta(days=1)
-        return "tonight", _to_iso(start), _to_iso(end), True
-
-    if any(token in lowered for token in ["tomorrow morning", "明天早上", "明早"]):
-        base = now + timedelta(days=1)
-        return "tomorrow morning", _to_iso(_with_time(base, 9)), _to_iso(_with_time(base, 12)), True
-
-    if any(token in lowered for token in ["tomorrow", "明天"]):
-        base = now + timedelta(days=1)
-        return "tomorrow", _to_iso(_with_time(base, 9)), None, True
-
-    if any(token in lowered for token in ["this afternoon", "afternoon", "今天下午", "下午"]):
-        start = _with_time(now, 13)
-        end = _with_time(now, 17)
-        if end < now:
-            start += timedelta(days=1)
-            end += timedelta(days=1)
-        return "this afternoon", _to_iso(start), _to_iso(end), True
-
-    if any(token in lowered for token in ["later", "soon", "稍后", "等会"]):
-        return "later", _to_iso(now + timedelta(hours=1)), None, True
-
-    return None, None, None, True
+    text = re.sub(
+        r"^(?:(?:remind me to|add a task to|add task to|add\b|please\b|帮我|安排|"
+        r"提醒我|添加一个|添加|新增|我要|把|请|将)\s*)+",
+        "", text.strip(), flags=re.I,
+    )
+    text = re.sub(r"[,，]\s*(?:完成|提交|结束)$", "", text.strip())
+    return re.sub(r"\s+", " ", text).strip(" ，,。.!?")
 
 
 def _fallback_priority(text: str) -> str:
@@ -362,12 +311,4 @@ def _fallback_time_reference(text: str) -> str | None:
 
 def _is_multiple_reference(text: str) -> bool:
     lowered = text.lower()
-    return any(token in lowered for token in ["all", "everything", "全部", "所有", "都"])
-
-
-def _with_time(value: datetime, hour: int, minute: int = 0) -> datetime:
-    return value.replace(hour=hour, minute=minute, second=0, microsecond=0)
-
-
-def _to_iso(value: datetime) -> str:
-    return value.isoformat(timespec="milliseconds")
+    return bool(re.search(r"\b(?:all|everything)\b|全部|所有|都", lowered))

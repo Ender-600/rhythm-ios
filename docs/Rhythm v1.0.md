@@ -61,7 +61,7 @@ flowchart TD
 
 1. [RhythmApp](../rhythm-ios/Rhythm/RhythmApp.swift) 创建 SwiftData 容器与 [BuddyStore](../rhythm-ios/Rhythm/Views/Buddy/BuddyStore.swift)。[MainTabView](../rhythm-ios/Rhythm/Views/MainTabView.swift) 用同一个会话连接首页、录入、日历、专注、随记和设置。
 2. [BuddyCaptureView](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureView.swift) 通过 [LLMService](../rhythm-ios/Rhythm/Services/LLMService.swift) 发送输入文本、时区及最多 20 条未完成且非日历条目的本机任务摘要。语音转写依赖系统权限和识别可用性。「先放入待安排」跳过解析。
-3. [FastAPI](../rhythm-backend/app/main.py) 提供 `GET /health` 和 `POST /api/v1/parse`。[解析器](../rhythm-backend/app/llm_client.py) 调用兼容 OpenAI 的模型或走后端规则，按[响应结构](../rhythm-backend/app/models.py)返回 `create_tasks`、`update_tasks`、`confidence` 和 `source`。后端规则对中文表达覆盖有限，客户端可优先采用 [BuddyLocalParser](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyLocalParser.swift)。
+3. [FastAPI](../rhythm-backend/app/main.py) 提供 `GET /health` 和 `POST /api/v1/parse`。[解析器](../rhythm-backend/app/llm_client.py) 调用兼容 OpenAI 的模型或走后端规则，按[响应结构](../rhythm-backend/app/models.py)返回 `create_tasks`、`update_tasks`、`confidence` 和 `source`。新版服务验证时区、参考时刻、允许窗口和时长，限制最多 20 条摘要。服务未配置模型时使用[时间规则](../rhythm-backend/app/time_intent.py)。模型响应无效时返回 502，客户端可优先采用 [BuddyLocalParser](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyLocalParser.swift)。
 4. [BuddyCaptureDraft](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureDraft.swift) 保存可编辑副本。指代不清时请用户选对象，提交前复查目标状态及同批任务冲突。删除逐项确认，开始和继续走专注页。模型输出没有直接写入日历的权限。
 
 ### 2.2 当前的两条排程路径
@@ -210,7 +210,7 @@ flowchart TD
 | `movePolicy` | `fixed`、`proposeOnly`、`automatic` | 分别表示手动固定、可预览调整、已授权自动移动。主动放入待安排的任务另行排除 |
 | `deadline`、`deadlinePolicy` | 今天 21:00 前必须结束 | 区分硬截止和期望时间。硬截止不自动越过，软截止有风险时明示 |
 
-**解析契约。** iOS 创建和改期结果支持可选的 `allowed_windows`、`duration_minutes` 和 `time_kind`，由 iOS 本地解析器生成同义字段。精确预约才用起止差表示时长。旧响应语义不明时保留原草稿让用户核对，不能从 `is_flexible` 推导出自动改期授权。
+**解析契约。** FastAPI 与 iOS 创建和改期结果共同支持可选的 `allowed_windows`、`duration_minutes` 和 `time_kind`，由 iOS 本地解析器生成同义字段。精确预约才用起止差表示时长。旧响应语义不明时保留原草稿让用户核对，不能从 `is_flexible` 推导出自动改期授权。
 
 ### 6.2 重新走一遍「今晚看书」
 
@@ -418,6 +418,8 @@ flowchart TD
 | 估时更准了吗？ | 对同一批有效完成样本比较历史估值与默认值的平均绝对误差，同时报告有效样本数 |
 | 搭子有帮到用户吗？ | 按实际展示的主动邀请统计带来保留随记或采纳计划的比例，另看明确拒绝、暂停和关闭问候的比例。回复率只作参考 |
 | 用户的边界守住了吗？ | 自动移动固定项、越过硬时间窗、静默期主动打扰、重复问同一事件均作为需要修复的错误 |
+
+后端在 `rhythm-backend` 运行 `uv run --offline python -m unittest discover -s tests -v`，用[接口测试](../rhythm-backend/tests/test_parse.py)验证时间窗、时区、截止和模型异常处理。
 
 优先扩展现有 [录入测试](../rhythm-ios/RhythmTests/BuddyCaptureTests.swift)、[排程测试](../rhythm-ios/RhythmTests/AutoPlanEngineTests.swift)、[任务测试](../rhythm-ios/RhythmTests/BuddyTaskTests.swift) 和 [搭子流程测试](../rhythm-ios/RhythmTests/BuddyFlowTests.swift)。新增决策测试应固定时钟和时区，覆盖 16:00、16:25、16:40 边界、跨午夜免打扰、跳过、无日历权限、预览后新增冲突、重复事件和撤销后再编辑。
 

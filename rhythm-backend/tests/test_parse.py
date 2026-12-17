@@ -1,0 +1,200 @@
+"""HTTP contract tests. Every provider call is stubbed, including failures."""
+
+import asyncio
+import json
+import unittest
+from unittest.mock import AsyncMock, patch
+
+import httpx
+
+from app.llm_client import LLMClient, LLMSettings
+from app.main import create_app
+
+
+class ParseTests(unittest.TestCase):
+    def setUp(self):
+        settings = LLMSettings("", "https://example.invalid", "stub", 1, 1000, 0)
+        with patch.object(LLMSettings, "from_env", return_value=settings):
+            self.app = create_app()
+
+    def request(self, method, path, **kwargs):
+        async def call():
+            transport = httpx.ASGITransport(app=self.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                return await client.request(method, path, **kwargs)
+        return asyncio.run(call())
+
+    def parse(self, text, **changes):
+        request = {
+            "utterance": text,
+            "timezone": "Asia/Shanghai",
+            "local_time": "2026-12-31T07:00:00Z",
+        }
+        response = self.request("POST", "/api/v1/parse", json={**request, **changes})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def test_window_is_not_duration(self):
+        for text in ("今晚看书半小时", "read for 30 minutes tonight"):
+            with self.subTest(text=text):
+                result = self.parse(text)
+                self.assertEqual(result["source"], "backend_fallback")
+                task, = result["create_tasks"]
+                self.assertEqual(task["time_kind"], "window")
+                self.assertTrue(task["is_flexible"])
+                self.assertEqual(task["duration_minutes"], 30)
+                self.assertEqual(task["allowed_windows"], [{
+                    "start": "2026-12-31T19:00:00+08:00",
+                    "end": "2026-12-31T22:00:00+08:00",
+                }])
+                self.assertEqual(task["schedule_start"], "2026-12-31T19:00:00+08:00")
+                self.assertEqual(task["schedule_end"], "2026-12-31T19:30:00+08:00")
+
+    def test_date_rollover_exact_and_unscheduled(self):
+        a, b = self.parse("明天下午三点半开会一个半小时，然后做饭45分钟")["create_tasks"]
+        self.assertEqual((a["title"], a["time_kind"], a["duration_minutes"]), ("开会", "exact", 90))
+        self.assertFalse(a["is_flexible"])
+        self.assertEqual(a["schedule_start"], "2027-01-01T15:30:00+08:00")
+        self.assertEqual(a["schedule_end"], "2027-01-01T17:00:00+08:00")
+        self.assertEqual((b["title"], b["time_kind"], b["duration_minutes"]), ("做饭", "unscheduled", 45))
+        self.assertIsNone(b["schedule_start"])
+
+    def test_exact_appointment_vs_bounded_effort(self):
+        a, b = self.parse("今晚七点到九点开会，然后明晚七点到九点之间读书半小时")["create_tasks"]
+        self.assertEqual((a["time_kind"], a["duration_minutes"]), ("exact", 120))
+        self.assertFalse(a["allowed_windows"])
+        self.assertEqual((b["time_kind"], b["duration_minutes"]), ("window", 30))
+        self.assertEqual(b["allowed_windows"][0]["end"], "2027-01-01T21:00:00+08:00")
+        self.assertEqual(b["schedule_end"], "2027-01-01T19:30:00+08:00")
+
+    def test_time_zones_and_expired_windows(self):
+        task, = self.parse("今晚看书", local_time="2026-12-31T15:20:00Z")["create_tasks"]
+        self.assertEqual(task["allowed_windows"][0]["start"], "2026-12-31T19:00:00+08:00")
+        self.assertIsNone(task["schedule_end"])
+        self.assertIsNone(task["duration_minutes"])
+        task, = self.parse("明天读书", timezone="America/New_York",
+                           local_time="2026-03-07T11:00:00Z")["create_tasks"]
+        self.assertEqual(task["allowed_windows"], [{
+            "start": "2026-03-08T00:00:00-05:00",
+            "end": "2026-03-09T00:00:00-04:00",
+        }])
+        self.assertEqual(task["schedule_start"], "2026-03-08T09:00:00-04:00")
+
+    def test_reschedule_preserves_duration_and_original_filter(self):
+        task, = self.parse("把跑步改到明早")["update_tasks"]
+        self.assertEqual(task["action"], "task_rescheduled")
+        self.assertEqual(task["time_kind"], "window")
+        self.assertEqual(task["title_keywords"], ["跑步"])
+        self.assertIsNone(task["time_reference"])
+        self.assertIsNone(task["duration_minutes"])
+        self.assertIsNone(task["new_schedule_end"])
+        self.assertEqual(task["new_schedule_start"], "2027-01-01T09:00:00+08:00")
+        task, = self.parse("把上午的周报改到今晚七点半写30分钟")["update_tasks"]
+        self.assertEqual(task["time_reference"], "morning")
+        self.assertEqual(task["new_schedule_start"], "2026-12-31T19:30:00+08:00")
+        self.assertEqual(task["new_schedule_end"], "2026-12-31T20:00:00+08:00")
+
+    def test_reschedule_with_deadline(self):
+        task, = self.parse("把跑步改到今晚七点半，必须在21:00前完成")["update_tasks"]
+        self.assertEqual(task["new_schedule_start"], "2026-12-31T19:30:00+08:00")
+        self.assertEqual(task["deadline"], "2026-12-31T21:00:00+08:00")
+        self.assertTrue(task["deadline_is_hard"])
+
+    def test_relative_time_and_delay_do_not_change_effort(self):
+        result = self.parse("半小时后提醒我喝水，帮我往后推45分钟")
+        reminder, = result["create_tasks"]
+        self.assertEqual(reminder["schedule_start"], "2026-12-31T15:30:00+08:00")
+        self.assertIsNone(reminder["duration_minutes"])
+        delay, = result["update_tasks"]
+        self.assertEqual(delay["snooze_duration"], 45)
+        self.assertIsNone(delay["duration_minutes"])
+        self.assertFalse(delay["title_keywords"])
+
+    def test_hard_deadline_and_soft_target_are_distinct(self):
+        a, b = self.parse("必须在明天下午五点前交周报，然后尽量在今天17:00前写报告")["create_tasks"]
+        self.assertEqual(a["deadline"], "2027-01-01T17:00:00+08:00")
+        self.assertTrue(a["deadline_is_hard"])
+        self.assertIsNone(a["schedule_start"])
+        self.assertEqual(b["deadline"], "2026-12-31T17:00:00+08:00")
+        self.assertFalse(b["deadline_is_hard"])
+        self.assertIsNone(b["schedule_start"])
+        task, = self.parse("今晚看书半小时，必须在19:20前完成")["create_tasks"]
+        self.assertTrue(task["deadline_is_hard"])
+        self.assertEqual(task["time_kind"], "window")
+        self.assertIsNone(task["schedule_start"])
+        self.assertIsNone(task["schedule_end"])
+        self.assertEqual(task["duration_minutes"], 30)
+
+    def test_no_unsafe_date_or_accidental_batch(self):
+        task, = self.parse("明天02:30开会", timezone="America/New_York",
+                           local_time="2026-03-07T11:00:00Z")["create_tasks"]
+        self.assertIsNone(task["schedule_start"])
+        self.assertEqual(task["time_kind"], "unscheduled")
+        target, = self.parse("delete call")["update_tasks"]
+        self.assertFalse(target["is_multiple"])
+
+    def test_invalid_request(self):
+        for fields in (
+            {"timezone": "Unknown/Nowhere"}, {"timezone": "../UTC"},
+            {"local_time": "2026-07-01T10:30:00"}, {"utterance": "   "},
+            {"existing_tasks": [{"title": "t"}] * 21},
+        ):
+            with self.subTest(fields=fields):
+                response = self.request("POST", "/api/v1/parse", json={"utterance": "hello", **fields})
+                self.assertEqual(response.status_code, 422)
+
+    def test_old_request_and_health(self):
+        response = self.request("POST", "/api/v1/parse", json={"utterance": "买牛奶"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["create_tasks"][0]["title"], "买牛奶")
+        self.assertFalse(self.request("GET", "/health").json()["llm_configured"])
+
+    def llm(self, contents):
+        stub = AsyncMock(return_value={"choices": [{"message": {"content": json.dumps(contents)}}]})
+        with patch.object(LLMClient, "is_configured", True), patch.object(LLMClient, "_post_chat_completion", stub):
+            response = self.request("POST", "/api/v1/parse", json={
+                "utterance": "改到明晚", "timezone": "Asia/Shanghai",
+                "existing_tasks": [{"title": "target", "id": "private-id", "notes": "private-note"}],
+                "history": "private-history",
+            })
+        return response, stub.await_args.args[0]["messages"]
+
+    def test_provider_context_is_limited_and_separated(self):
+        response, messages = self.llm({"update_tasks": [{
+            "action": "task_rescheduled",
+            "target_description": "target",
+            "time_kind": "window",
+            "allowed_windows": [{"start": "2026-08-01T19:00:00+08:00", "end": "2026-08-01T22:00:00+08:00"}],
+            "duration_minutes": 25,
+        }]})
+        self.assertEqual(response.status_code, 200, response.text)
+        changed, = response.json()["update_tasks"]
+        self.assertEqual(changed["new_schedule_end"], "2026-08-01T19:25:00+08:00")
+        self.assertNotIn("private-", str(messages))
+        self.assertNotIn("改到明晚", messages[0]["content"])
+        self.assertEqual(json.loads(messages[1]["content"])["existing_tasks"], [{"title": "target"}])
+
+    def test_legacy_provider_output_stays_unclassified(self):
+        response, _ = self.llm({"create_tasks": [{
+            "title": "read", "schedule_start": "2026-08-01T19:00:00+08:00",
+            "schedule_end": "2026-08-01T22:00:00+08:00", "is_flexible": True,
+        }]})
+        self.assertEqual(response.status_code, 200)
+        task, = response.json()["create_tasks"]
+        self.assertIsNone(task["duration_minutes"])
+        self.assertIsNone(task["time_kind"])
+        self.assertFalse(task["deadline_is_hard"])
+
+    def test_invalid_provider_output_is_redacted(self):
+        for invalid in (
+            {"duration_minutes": 0}, {"duration_minutes": 1441}, {"duration_minutes": True},
+            {"time_kind": "exact"}, {"time_kind": "window"}, {"deadline_is_hard": True},
+            {"time_kind": "window", "allowed_windows": [{
+                "start": "2026-08-01T22:00:00+08:00", "end": "2026-08-01T19:00:00+08:00",
+            }]},
+            {"time_kind": "exact", "schedule_start": "2026-07-01T08:00:00"},
+        ):
+            with self.subTest(fields=invalid):
+                response, _ = self.llm({"create_tasks": [{"title": "private-title", **invalid}]})
+                self.assertEqual(response.status_code, 502)
+                self.assertNotIn("private-title", response.text)
