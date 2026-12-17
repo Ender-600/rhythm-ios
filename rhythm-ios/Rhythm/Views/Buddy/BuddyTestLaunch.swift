@@ -53,6 +53,8 @@ extension BuddyStore {
                 "plan": .proposal(next.id, next.windowStart!.addingTimeInterval(900)), "rest": .rest
             ]
             let key = args[i + 1]
+            if key == "tasks" { tab = .tasks }
+            if key == "calendar" { tab = .calendar }
             if key == "day" { calendarMode = "single" }
             if key == "week" { calendarMode = "week" }
             if let route = destinations[key] { path = [route] }

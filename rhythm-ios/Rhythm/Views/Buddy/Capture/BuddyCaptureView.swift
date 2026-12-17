@@ -4,6 +4,12 @@ import AVFAudio
 
 struct BuddyCaptureView: View {
     let voice: Bool
+    var isHome = false
+    var reflectionID: UUID?
+    var positive = false
+
+    @State private var turns: [BuddyTurn] = []
+    @FocusState private var focused: Bool
 
     @Environment(BuddyStore.self) private var store
     @Environment(CaptureShortcutRouter.self) private var shortcuts
@@ -14,6 +20,13 @@ struct BuddyCaptureView: View {
         case compose, listening, parsing, review, edit(Int), choose(Int)
         case interrupted(String)
         case conflict(BuddyCaptureDraft.Conflict)
+
+        var isInThread: Bool {
+            switch self {
+            case .edit, .choose, .conflict: false
+            default: true
+            }
+        }
 
         var title: String {
             switch self {
@@ -47,53 +60,32 @@ struct BuddyCaptureView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            switch step {
-            case .compose: composer
-            case .listening:
-                BuddyListeningPage(speech: speech, recording: listening, finishing: finishing,
-                                   finish: finishRecording, cancel: back)
-            case .parsing: parsing
-            case .review:
-                BuddyReviewPage(text: text, drafts: $drafts, edit: edit, confirm: confirm, restart: restart)
-                    .onAppear { for draft in drafts { draft.recordPreview(in: store.feedback) } }
-            case .edit(let index):
-                BuddyCorrectPage(text: text, item: drafts[index], cancel: back) { draft in
-                    drafts[index] = draft
-                    drafts[index].plan(in: store, tasks: tasks, now: .now)
-                    step = .review
-                }.id(index)
-            case .choose(let index):
-                BuddyChoosePage(text: text, draft: drafts[index], tasks: tasks, restart: restart, cancel: back) { task in
-                    drafts[index].target(task)
-                    step = .review
-                    drafts[index].plan(in: store, tasks: tasks, now: .now)
-                    if drafts.count == 1, drafts[index].useSimpleMoveSheet,
-                       drafts[index].minutes == task.buddyDurationMinutes,
-                       let start = drafts[index].start {
-                        store.push(.proposal(task.id, start))
-                    }
-                }
-            case .interrupted(let message): interrupted(message)
-            case .conflict(let block):
-                BuddyCaptureConflictPage(item: drafts[block.index], conflict: block, cancel: back) {
-                    step = .edit(block.index)
-                } accept: { date in
-                    drafts[block.index].start = date
-                    drafts[block.index].userSelectedSlot = true
-                    drafts[block.index].plan(in: store, tasks: tasks, now: .now)
-                    step = .review
-                }
-            }
+            // Keep the conversation state mounted across tab changes, but remove
+            // the inactive controls from the accessibility and hit-testing trees.
+            if !isHome || store.tab == .chat { chatContent }
         }
         .buddyPage()
-        .onChange(of: shortcuts.pendingID) { _, id in
-            if id != nil { handleLaunch() }
+        .onChange(of: visible && scenePhase == .active ? shortcuts.pendingID : nil, initial: true) {
+            if visible { handleLaunch() }
         }
-        .onDisappear {
-            operation?.cancel()
-            if case .listening = step { stopAndPreserve() }
+        .onChange(of: visible, initial: true) {
+            if visible {
+                handleLaunch()
+            } else {
+                leaveThread()
+            }
         }
+        .onChange(of: isHome && visible ? store.composerRequest : nil) { _, id in
+            guard id != nil else { return }
+            store.composerRequest = nil
+            if case .compose = step { focused = true }
+        }
+        .onChange(of: store.confirmedChatMove) { _, id in
+            guard let id, case .review = step, selected.count == 1, selected.first?.targetID == id else { return }
+            store.confirmedChatMove = nil
+            finishTurn(BuddyTurn(input: cleaned, reply: "已调整这项任务。", link: .tasks))
+        }
+        .onDisappear { leaveThread() }
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active { handleLaunch() }
             if phase == .background, case .listening = step {
@@ -126,16 +118,61 @@ struct BuddyCaptureView: View {
                     store.toast("任务已变更，请重新确认")
                     return
                 }
-                store.captureDraft = ""
                 store.remove(task)
+                if store.task(id) == nil { finishTurn(BuddyTurn(input: cleaned, reply: "已移除这项任务。")) }
             }
         } message: { _ in
             Text(selected.first?.title ?? "")
         }
     }
 
+    @ViewBuilder private var chatContent: some View {
+        header
+        switch step {
+        case .compose, .listening, .parsing, .review, .interrupted:
+            thread
+            if composing { composer }
+            if isHome && !focused { BuddyTabBar() }
+        case .edit(let index):
+            BuddyCorrectPage(text: text, item: drafts[index], cancel: back) { draft in
+                drafts[index] = draft
+                drafts[index].plan(in: store, tasks: tasks, now: .now)
+                step = .review
+            }.id(index)
+        case .choose(let index):
+            BuddyChoosePage(text: text, draft: drafts[index], tasks: tasks, restart: restart, cancel: back) { task in
+                drafts[index].target(task)
+                step = .review
+                drafts[index].plan(in: store, tasks: tasks, now: .now)
+                if drafts.count == 1, drafts[index].useSimpleMoveSheet,
+                   drafts[index].minutes == task.buddyDurationMinutes,
+                   let start = drafts[index].start {
+                    store.push(.proposal(task.id, start, fromCapture: true))
+                }
+            }
+        case .conflict(let block):
+            BuddyCaptureConflictPage(item: drafts[block.index], conflict: block, cancel: back) {
+                step = .edit(block.index)
+            } accept: { date in
+                drafts[block.index].start = date
+                drafts[block.index].userSelectedSlot = true
+                drafts[block.index].plan(in: store, tasks: tasks, now: .now)
+                step = .review
+            }
+        }
+    }
+
+    private func leaveThread() {
+        focused = false
+        if case .listening = step {
+            stopAndPreserve()
+            step = .interrupted("听写已暂停，刚才的话还在输入框里。")
+        }
+        if !isHome, case .parsing = step { restart() }
+    }
+
     private func handleLaunch() {
-        guard scenePhase == .active, case .capture = store.path.last else { return }
+        guard scenePhase == .active, visible, reflectionID == nil else { return }
         let first = !started
         if first {
             started = true
@@ -167,119 +204,253 @@ struct BuddyCaptureView: View {
         }
     }
 
-    private var header: some View {
-        Text(step.title)
-            .font(.system(size: 18, weight: .semibold))
-            .frame(maxWidth: .infinity, minHeight: 46)
-            .overlay(alignment: .leading) {
-                BuddyCircle("chevron.left", "返回", action: back).accessibilityIdentifier("capture.back")
-            }
-            .overlay(alignment: .trailing) {
-                if case .listening = step {
-                    BuddyCircle("keyboard", "切换键盘") {
-                        stopAndPreserve()
-                        restart()
-                    }
-                }
-            }
-            .padding(.horizontal, 21).padding(.vertical, 6)
+    private var visible: Bool {
+        if isHome { return store.path.isEmpty && store.tab == .chat }
+        if let reflectionID, case .chat(let id, _) = store.path.last { return id == reflectionID }
+        if case .capture = store.path.last { return reflectionID == nil }
+        return false
     }
 
-    private var composer: some View {
-        Group {
-            BuddyTaskBody {
-                BuddyTaskHeading(title: "交给我来记吧", detail: "可以一次说几件事，确认后再加入日程。")
-                Spacer(minLength: 0)
-                Button(action: beginRecording) {
-                    VStack(spacing: 20) {
-                        Image(systemName: "waveform")
-                            .font(.system(size: 39, weight: .semibold)).foregroundStyle(.white)
-                            .frame(width: 108, height: 108).background(BuddyStyle.hot, in: Circle())
-                            .padding(12).background(.white.opacity(0.55), in: Circle())
-                        Text("点按开始语音").font(.subheadline.weight(.semibold))
-                    }
-                }.accessibilityIdentifier("capture.microphone")
-                Spacer(minLength: 0)
-                draftField
-                if cleaned.isEmpty {
-                    Button {
-                        text = "帮我往后推半小时"
-                        if let result = BuddyLocalParser.parse(text) { review(result) }
-                    } label: {
-                        Label("“帮我往后推半小时”", systemImage: "arrow.up.right")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 14).frame(minHeight: 44).buddyCard(BuddyStyle.lemon, radius: 18)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("capture.delay")
+    private var composing: Bool {
+        switch step {
+        case .compose, .listening, .interrupted: true
+        default: false
+        }
+    }
+
+    @ViewBuilder private var header: some View {
+        if isHome && step.isInThread {
+            BuddyChatHeader()
+        } else {
+            Text(step.isInThread ? (reflectionID == nil ? "搭子" : "和搭子聊聊") : step.title)
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .overlay(alignment: .leading) {
+                    BuddyCircle("chevron.left", "返回", action: back).accessibilityIdentifier("capture.back")
                 }
-                BuddyTaskTip(symbol: "lock.shield", text: "预览时会将输入和相关任务或活动摘要发给解析服务。")
+                .overlay(alignment: .trailing) {
+                    if reflectionID != nil {
+                        BuddyCircle("book", "翻翻记忆") { store.push(.memory) }
+                    }
+                }
+                .padding(.horizontal, 20).padding(.vertical, 6)
+        }
+    }
+
+    private var thread: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 15) {
+                    if let reflectionID {
+                        BuddyChat(taskID: reflectionID, positive: positive)
+                    } else if isHome {
+                        BuddyHome(expanded: turns.isEmpty, idle: composing, type: { focused = true }, today: {
+                            respondLocally("看看今天")
+                        })
+                    } else {
+                        BuddyBubble(text: "想安排什么？可以打字，也可以点麦克风。")
+                    }
+                    ForEach(turns) { turn in
+                        BuddyBubble(text: turn.input, mine: true)
+                        BuddyBubble(text: turn.reply)
+                        if let link = turn.link {
+                            Button { follow(link, turn: turn) } label: {
+                                HStack {
+                                    Text(link.label)
+                                    Image(systemName: "arrow.up.right")
+                                }
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(BuddyStyle.purple)
+                                .padding(.horizontal, 16).frame(minHeight: 44)
+                                .background(.white.opacity(0.8), in: Capsule())
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 50)
+                            .accessibilityLabel(link.label).accessibilityIdentifier("chat.link")
+                        }
+                    }
+                    switch step {
+                    case .parsing, .review:
+                        BuddyBubble(text: cleaned, mine: true)
+                        if case .review = step {
+                            BuddyReviewPage(drafts: $drafts, edit: edit, confirm: confirm, restart: restart)
+                                .onChange(of: visible, initial: true) {
+                                    if visible { for draft in drafts { draft.recordPreview(in: store.feedback) } }
+                                }
+                        } else {
+                            parsing
+                        }
+                    case .interrupted(let reason):
+                        interrupted(reason)
+                    default: EmptyView()
+                    }
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .padding(.top, 8).padding(.horizontal, 18)
+                .frame(maxWidth: 535).frame(maxWidth: .infinity)
             }
-            BuddyTaskActions {
-                BuddyPrimary("预览安排", action: preview).accessibilityIdentifier("capture.preview")
-                BuddySecondary("作为任务放入待安排", action: addToInbox).accessibilityIdentifier("capture.inbox")
+            .scrollDismissesKeyboard(.interactively)
+            .scrollBounceBehavior(.basedOnSize)
+            .accessibilityIdentifier("chat.thread")
+            .onChange(of: scrollKey, initial: true) {
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) }
             }
         }
     }
 
-    private var draftField: some View {
-        TextField("例如，20:00 读书半小时", text: $text, axis: .vertical)
-            .textFieldStyle(.plain)
-            .autocorrectionDisabled()
-            .lineLimit(3...6)
-            .padding(16).buddyCard(radius: 26)
-            .accessibilityLabel("想安排的事")
-            .accessibilityIdentifier("capture.text")
+    private var scrollKey: String {
+        "\(step.title)-\(turns.count)-\(focused)-\(visible)"
+    }
+
+    @ViewBuilder private var composer: some View {
+        VStack(spacing: 6) {
+            if case .listening = step {
+                BuddyDictationBar(speech: speech, recording: listening, finishing: finishing,
+                                  finish: finishRecording, keyboard: {
+                    stopAndPreserve()
+                    restart()
+                    focused = true
+                }, cancel: {
+                    stopAndPreserve()
+                    text = priorText
+                    restart()
+                })
+            } else {
+                if reflectionID == nil {
+                    shortcutsRow
+                } else {
+                    Label("回顾文字不会发给日程解析服务", systemImage: "lock")
+                        .font(.footnote).foregroundStyle(BuddyStyle.muted)
+                }
+                HStack(alignment: .bottom, spacing: 4) {
+                    Button(action: beginRecording) {
+                        Image(systemName: "waveform").font(.title3.weight(.semibold))
+                            .frame(width: 44, height: 44).foregroundStyle(.white)
+                            .background(BuddyStyle.ink, in: Circle())
+                    }.accessibilityLabel("语音输入").accessibilityIdentifier("buddy.voice")
+                    TextField(reflectionID == nil ? "和搭子说说…" : "想留住哪个瞬间？", text: $text, axis: .vertical)
+                        .lineLimit(1...5).focused($focused).textFieldStyle(.plain)
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 8).padding(.vertical, 11)
+                        .accessibilityLabel("发给搭子的消息")
+                        .accessibilityIdentifier("capture.text")
+                    if focused {
+                        Button { focused = false } label: {
+                            Image(systemName: "keyboard.chevron.compact.down").frame(width: 44, height: 44)
+                        }.accessibilityLabel("收起键盘")
+                    }
+                    if !focused || !cleaned.isEmpty {
+                        Button(action: preview) {
+                            Image(systemName: "arrow.up").font(.title3.bold())
+                                .frame(width: 44, height: 44)
+                                .foregroundStyle(cleaned.isEmpty ? BuddyStyle.muted : .white)
+                                .background(cleaned.isEmpty ? BuddyStyle.paper : BuddyStyle.purple, in: Circle())
+                        }.disabled(cleaned.isEmpty)
+                            .accessibilityLabel("发送").accessibilityIdentifier("capture.preview")
+                    }
+                }
+                .padding(7).buddyCard(radius: 29)
+                .shadow(color: BuddyStyle.ink.opacity(0.06), radius: 8, y: 3)
+            }
+        }
+        .frame(maxWidth: 490)
+        .padding(.horizontal, 16).padding(.bottom, 6)
+    }
+
+    private var shortcutsRow: some View {
+        HStack(spacing: 8) {
+            if cleaned.isEmpty && !focused {
+                Button { respondLocally("看看任务") } label: {
+                    Label("看看任务", systemImage: "checklist")
+                }
+                Button {
+                    text = "帮我往后推半小时"
+                    if let result = BuddyLocalParser.parse(text) { review(result) }
+                } label: {
+                    Label("往后推半小时", systemImage: "clock.arrow.circlepath")
+                }.accessibilityIdentifier("capture.delay")
+                Button { store.push(.note(nil)) } label: {
+                    Label("随记", systemImage: "square.and.pencil")
+                }
+            } else {
+                Label("发送日程时会提交文字和相关事项摘要", systemImage: "lock")
+                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if !cleaned.isEmpty {
+                    Button(action: addToInbox) {
+                        Label("存为任务", systemImage: "tray.and.arrow.down").lineLimit(1)
+                    }.accessibilityIdentifier("capture.inbox")
+                }
+            }
+        }
+        .font(.footnote.weight(.medium)).foregroundStyle(BuddyStyle.muted)
+        .buttonStyle(BuddyChatActionStyle())
+        .lineLimit(2).minimumScaleFactor(0.8)
+        .frame(maxWidth: .infinity, minHeight: 36)
     }
 
     private var parsing: some View {
-        Group {
-            BuddyTaskBody {
-                Spacer()
-                BuddyMascot().frame(width: 136)
-                ProgressView("正在整理你的安排…").tint(BuddyStyle.ink)
-                BuddyCaptureQuote(text: text)
-                Spacer()
+        HStack {
+            ProgressView().tint(BuddyStyle.ink)
+            Text("正在整理…").font(.subheadline)
+            Spacer(minLength: 2)
+            if text.range(of: #"\p{Han}"#, options: .regularExpression) != nil {
+                Button("本地识别") {
+                    operation?.cancel()
+                    if let result = BuddyLocalParser.parse(cleaned) { review(result) } else { restart() }
+                }.foregroundStyle(BuddyStyle.purple)
             }
-            BuddyTaskActions {
-                if text.range(of: #"\p{Han}"#, options: .regularExpression) != nil {
-                    BuddyPrimary("使用本地识别") {
-                        operation?.cancel()
-                        if let result = BuddyLocalParser.parse(cleaned) { review(result) } else { restart() }
-                    }
+            Button("取消", action: restart).padding(.leading, 8)
+        }.font(.subheadline.weight(.medium)).frame(minHeight: 48).padding(.horizontal, 14).buddyCard()
+    }
+
+    private func interrupted(_ reason: String) -> some View {
+        let disabled = !store.voiceEnabled || speech.permissionStatus == .denied || speech.permissionStatus == .restricted
+        return VStack(spacing: 12) {
+            BuddyBubble(text: reason)
+            HStack {
+                BuddyPill(title: disabled ? "前往语音设置" : "再说一次") {
+                    if disabled { store.push(.permissions) } else { beginRecording() }
                 }
-                BuddySecondary("返回输入", action: restart)
+                BuddyPill(title: "改用键盘") { restart(); focused = true }
             }
         }
     }
 
-    @ViewBuilder private func interrupted(_ reason: String) -> some View {
-        let disabled = !store.voiceEnabled || speech.permissionStatus == .denied || speech.permissionStatus == .restricted
-        BuddyTaskBody {
-            BuddyTaskStamp(symbol: "mic.slash", title: disabled ? "语音未开启" : "没听清最后一句", message: reason)
-            Text("保留的草稿").font(.subheadline).foregroundStyle(BuddyStyle.muted)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            draftField
-            BuddyTaskTip(symbol: "lock", text: "还没有更改日程。")
-            Spacer(minLength: 0)
-        }
-        BuddyTaskActions {
-            BuddyPrimary(disabled ? "前往语音设置" : "再说一次") {
-                if disabled { store.push(.permissions) } else { beginRecording() }
-            }
-            BuddySecondary("改用键盘", action: restart)
+    private func respondLocally(_ input: String) {
+        if let turn = BuddyTurn.local(input, tasks: tasks) { turns.append(turn) }
+    }
+
+    private func finishTurn(_ turn: BuddyTurn) {
+        turns.append(turn)
+        if reflectionID == nil { store.captureDraft = "" }
+        text = ""
+        priorText = ""
+        seconds = nil
+        step = .compose
+    }
+
+    private func follow(_ link: BuddyTurn.Link, turn: BuddyTurn) {
+        switch link {
+        case .calendar(let date): store.showCalendar(date)
+        case .tasks: store.home(); store.tab = .tasks
+        case .inbox: store.push(.inbox)
+        case .memory: store.push(.memory)
+        case .saveNote:
+            guard let index = turns.firstIndex(where: { $0.id == turn.id }),
+                  store.addNote(turn.input, task: reflectionID.flatMap(store.task)) != nil else { return }
+            turns[index].reply = "这句话已经留在你的记忆里了。"
+            turns[index].link = .memory
         }
     }
 
     private func back() {
         switch step {
-        case .compose:
-            store.captureDraft = cleaned
+        case .compose, .interrupted:
+            if reflectionID == nil { store.captureDraft = cleaned }
             store.back()
         case .listening:
             stopAndPreserve()
             text = priorText
-            if voice && cleaned.isEmpty { store.back() } else { restart() }
+            restart()
         case .choose:
             if drafts.count == 1, drafts.first?.targetID == nil { restart() } else { step = .review }
         case .edit, .conflict: step = .review
@@ -294,6 +465,7 @@ struct BuddyCaptureView: View {
 
     private func beginRecording() {
         guard scenePhase == .active, !speech.hasSession else { return }
+        focused = false
         priorText = cleaned
         guard store.voiceEnabled else {
             step = .interrupted("可以在权限设置中开启语音，或用键盘记录。")
@@ -349,7 +521,7 @@ struct BuddyCaptureView: View {
             return
         }
         text = combined(with: spoken)
-        preview()
+        step = .compose
     }
 
     private func combined(with speech: String) -> String {
@@ -358,9 +530,21 @@ struct BuddyCaptureView: View {
 
     private func preview() {
         guard !cleaned.isEmpty else { store.toast("先写一件想做的事"); return }
+        focused = false
+        let sentence = cleaned
+        if let reflectionID {
+            if let invitation = store.proactiveCoordinator.currentReview(taskID: reflectionID) {
+                store.proactiveCoordinator.respond(invitation.id, .engaged, at: .now)
+            }
+            finishTurn(BuddyTurn(input: sentence, reply: "谢谢你跟我说这些。要给下次的自己留一句吗？", link: .saveNote))
+            return
+        }
+        if let reply = BuddyTurn.local(sentence, tasks: tasks) {
+            finishTurn(reply)
+            return
+        }
         step = .parsing
         operation?.cancel()
-        let sentence = cleaned
         // ContextBuilder only sends relevant summaries. All target resolution
         // and write permissions are checked again on device.
         let context = tasks.filter(\.isActiveItem)
@@ -374,9 +558,8 @@ struct BuddyCaptureView: View {
     private func review(_ result: VoiceIntentResult) {
         drafts = BuddyCaptureDraft.prepare(result, tasks: tasks)
         if drafts.isEmpty {
-            let create = CreateTaskIntent(title: cleaned, scheduleWindow: nil, deadline: nil, priority: .normal,
-                                          note: nil, rawUtterance: cleaned, confidence: 0)
-            drafts = [BuddyCaptureDraft(create: create)]
+            finishTurn(BuddyTurn(input: cleaned, reply: "我还没弄清这件事。可以告诉我时间和要做的事吗？"))
+            return
         }
         for i in drafts.indices { drafts[i].plan(in: store, tasks: tasks, now: .now) }
         if drafts.count == 1, drafts[0].intent != nil, drafts[0].targetID == nil {
@@ -398,9 +581,8 @@ struct BuddyCaptureView: View {
         item.itemType = .task
         item.movePolicy = .proposeOnly
         guard store.save([item], created: true) else { return }
-        store.captureDraft = ""
-        store.push(.inbox)
-        text = ""
+        focused = false
+        finishTurn(BuddyTurn(input: cleaned, reply: "已把「\(item.title)」放入待安排。", link: .inbox))
     }
 
     private func confirm() {
@@ -429,7 +611,7 @@ struct BuddyCaptureView: View {
                 store.toast("请单独选择这项活动，在详情页确认操作。")
                 return
             }
-            store.captureDraft = ""
+            finishTurn(BuddyTurn(input: cleaned, reply: "请在活动详情里核对并确认操作。"))
             store.showEvent(target)
             return
         }
@@ -459,7 +641,7 @@ struct BuddyCaptureView: View {
         }
         if selected.count == 1, let item = selected.first, item.useSimpleMoveSheet, let target = item.targetID, let start = item.start,
            targets[target]?.buddyDurationMinutes == item.minutes {
-            store.push(.proposal(target, start))
+            store.push(.proposal(target, start, fromCapture: true))
             return
         }
         if let conflict = BuddyCaptureDraft.conflict(drafts, tasks: tasks, store: store) {
@@ -494,22 +676,16 @@ struct BuddyCaptureView: View {
                                        appliedStart: task.windowStart, appliedMinutes: draft.minutes)
             }
         }
-        store.captureDraft = ""
-        if let id = focus.first?.targetID {
-            store.push(.focus(id))
-        } else if let date = changed.compactMap(\.windowStart).first {
-            store.showCalendar(date)
-        } else if let first = changed.first, first.status != .done, !first.buddyInbox {
-            store.push(.detail(first.id))
-        } else if changed.contains(where: \.buddyInbox) {
-            store.push(.inbox)
-        } else {
-            store.home()
+        let link: BuddyTurn.Link
+        if let date = changed.compactMap(\.windowStart).first { link = .calendar(date) }
+        else if changed.contains(where: \.buddyInbox) { link = .inbox }
+        else { link = .tasks }
+        let lines = changed.map { task in
+            let time = task.windowStart.map { " · " + BuddyTaskDate.day($0) + " " + BuddyStyle.time($0) } ?? ""
+            return "\(task.itemType.label) · \(task.title)\(time)"
         }
-        let count = selected.count
-        text = ""
-        step = .compose
-        if store.message == nil && focus.isEmpty { store.toast("已确认 \(count) 项安排") }
+        let message = lines.isEmpty ? "准备开始专注。" : "已确认 \(lines.count) 项安排。\n" + lines.joined(separator: "\n")
+        finishTurn(BuddyTurn(input: cleaned, reply: message, link: link))
+        if let id = focus.first?.targetID { store.push(.focus(id)) }
     }
 }
-

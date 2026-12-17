@@ -6,7 +6,7 @@ func buddyTaskDestination(_ route: BuddyRoute) -> some View {
     switch route {
     case .inbox:
         BuddyInbox()
-    case .detail(let id), .edit(let id), .snooze(let id), .proposal(let id, _), .focus(let id):
+    case .detail(let id), .edit(let id), .snooze(let id), .proposal(let id, _, _), .focus(let id):
         BuddyTaskScreen(id: id, route: route)
     case .rest:
         BuddyFocusView(item: nil)
@@ -28,7 +28,7 @@ private struct BuddyTaskScreen: View {
             case .detail: BuddyTaskDetail(item: item)
             case .edit: BuddyTaskPlan(item: item, source: .edit)
             case .snooze: BuddyTaskPlan(item: item, source: .snooze)
-            case .proposal(_, let date): BuddyTaskPlan(item: item, source: .suggest(date))
+            case .proposal(_, let date, _): BuddyTaskPlan(item: item, source: .suggest(date))
             case .focus: BuddyFocusView(item: item)
             default: EmptyView()
             }

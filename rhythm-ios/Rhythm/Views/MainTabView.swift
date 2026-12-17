@@ -38,7 +38,7 @@ struct MainTabView: View {
                 .frame(width: 60, height: 44)
                 .accessibilityIdentifier("test.voiceShortcut")
                 .accessibilityValue(String(store.speechService.stubStartCount))
-                .padding(.leading, 76)
+                .padding(.leading, 140)
             }
         }
         #endif
@@ -52,8 +52,8 @@ struct MainTabView: View {
         case .empty: BuddyEmpty()
         case .calendar: BuddyCalendarView()
         case .capture(let voice): BuddyCaptureView(voice: voice)
-        case .chat(let id, let positive): BuddyChat(taskID: id, positive: positive)
-        case .note(let id, let input): BuddyNoteEditor(taskID: id, noteID: nil, input: input)
+        case .chat(let id, let positive): BuddyCaptureView(voice: false, reflectionID: id, positive: positive)
+        case .note(let id): BuddyNoteEditor(taskID: id, noteID: nil)
         case .rewrite(let id): BuddyNoteEditor(taskID: nil, noteID: id)
         case .saved(let id): BuddySaved(noteID: id)
         case .memory: BuddyMemory()
@@ -74,39 +74,53 @@ private struct BuddyTabs: View {
     @Environment(BuddyStore.self) private var store
 
     var body: some View {
-        VStack(spacing: 0) {
-            Group {
-                switch store.tab {
-                case .chat: BuddyHome()
-                case .tasks: BuddyTaskList()
-                case .calendar: BuddyCalendarView(standalone: true)
-                }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            HStack(spacing: 5) {
-                ForEach(BuddyTab.allCases, id: \.self) { tab in
-                    let selected = tab == store.tab
-                    Button {
-                        store.tab = tab
-                    } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: tab.symbol).font(.system(size: 17, weight: .medium))
-                            Text(tab.title).font(.subheadline.weight(.semibold))
-                        }
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .foregroundStyle(selected ? .white : BuddyStyle.muted)
-                        .background(selected ? BuddyStyle.ink : .clear, in: Capsule())
-                        .contentShape(Capsule())
-                    }
-                    .accessibilityIdentifier("buddy." + tab.rawValue)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+        ZStack {
+            // Keep unsent text and the pending review alive across tab changes.
+            BuddyCaptureView(voice: false, isHome: true)
+                .opacity(store.tab == .chat ? 1 : 0)
+                .allowsHitTesting(store.tab == .chat)
+                .accessibilityHidden(store.tab != .chat)
+            if store.tab != .chat {
+                VStack(spacing: 0) {
+                    Group {
+                        if store.tab == .tasks { BuddyTaskList() }
+                        else { BuddyCalendarView(standalone: true) }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    BuddyTabBar()
                 }
             }
-            .padding(5).background(.white.opacity(0.94), in: Capsule())
-            .shadow(color: BuddyStyle.ink.opacity(0.06), radius: 9, y: 3)
-            .frame(maxWidth: 490)
-            .padding(.horizontal, 16).padding(.vertical, 6)
         }
+    }
+}
+
+struct BuddyTabBar: View {
+    @Environment(BuddyStore.self) private var store
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(BuddyTab.allCases, id: \.self) { tab in
+                let selected = tab == store.tab
+                Button {
+                    store.tab = tab
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: tab.symbol).font(.system(size: 17, weight: .medium))
+                        Text(tab.title).font(.subheadline.weight(.semibold))
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(selected ? .white : BuddyStyle.muted)
+                    .background(selected ? BuddyStyle.ink : .clear, in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .accessibilityIdentifier("buddy." + tab.rawValue)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(5).background(.white.opacity(0.94), in: Capsule())
+        .shadow(color: BuddyStyle.ink.opacity(0.06), radius: 9, y: 3)
+        .frame(maxWidth: 490)
+        .padding(.horizontal, 16).padding(.vertical, 6)
     }
 }
 

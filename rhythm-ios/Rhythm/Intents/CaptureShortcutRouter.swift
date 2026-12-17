@@ -33,6 +33,7 @@ final class CaptureShortcutRouter {
         guard phase == .active, let pending else { return }
         guard now < pending.expires else { cancel(); return }
         if case .capture = store.path.last { return }
+        if store.onboarded && store.path.isEmpty && store.tab == .chat { return }
         guard !store.speechService.hasSession else {
             cancel()
             store.toast("请先结束当前听写。")
@@ -45,10 +46,30 @@ final class CaptureShortcutRouter {
         }
         if store.path.contains(.capture(false)) || store.path.contains(.capture(true)) {
             cancel()
-            store.toast("请先返回快速添加，当前草稿已保留。")
+            store.toast("请先返回搭子对话，当前草稿已保留。")
             return
         }
-        store.push(.capture(false))
+        // home() pops the entire stack. An editor or reflection can also be
+        // underneath a read-only page, with its unsaved text held in view state.
+        if store.path.contains(where: { route in
+            switch route {
+            case .chat, .note, .rewrite, .edit, .snooze, .proposal, .focus, .rest,
+                 .search, .hours, .account, .permissions, .privacy, .insight:
+                return true
+            case .welcome, .empty, .inbox, .calendar, .detail, .saved, .memory,
+                 .settings, .reminders, .capture:
+                return false
+            }
+        }) {
+            cancel()
+            store.toast("当前页面已保留，请先完成操作再使用快捷指令。")
+            return
+        }
+        if store.onboarded {
+            store.home()
+        } else {
+            store.push(.capture(false))
+        }
     }
 
     func take(phase: ScenePhase, now: ContinuousClock.Instant = .now) -> Action? {

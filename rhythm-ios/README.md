@@ -4,7 +4,7 @@
 
 ## Overview
 
-Use voice or text to plan tasks and events. Rhythm suggests an item type and movement policy for each clause. The review screen lets you correct both before saving. See the [v1.0 system design](../docs/Rhythm%20v1.0.md) and [Buddy guide](../docs/buddy-ios.md) for the current iOS flow.
+The three tabs are 搭子 (chat), 任务 (tasks), and 日历 (calendar). Use voice or text in the same chat. Review cards let you check the item type and movement policy before saving. The task list groups tasks by status. The calendar shows timed items and can filter by type. See the [v1.0 system design](../docs/Rhythm%20v1.0.md) and [Buddy guide](../docs/buddy-ios.md) for the current iOS flow.
 
 ### Core Principles
 
@@ -108,11 +108,12 @@ Rhythm/
 
 ```
 Siri / Shortcuts / Action Button → QuickAddIntent → CaptureShortcutRouter
-    → foreground BuddyCaptureView → SpeechService → editable draft
+    → BuddyCaptureView → inline dictation via SpeechService → editable draft
 Keyboard or AddTaskWithTitleIntent → editable draft
-    → LLMService → FastAPI or local parser
+    → Send → local reply for supported queries and reflections
+    → Send a scheduling request → LLMService → FastAPI or local parser
     → BuddyCaptureDraft → review type, permission and time
-    → BuddyStore → SwiftData → calendar, reminders and AutoPlan
+    → confirm → BuddyStore → SwiftData → chat receipt, calendar, reminders and AutoPlan
 ```
 
 `RhythmTask` stores both item types so existing schedules retain their IDs. `ItemType` selects available actions. `MovePolicy` controls rescheduling.
@@ -178,7 +179,7 @@ These describe the early prototype. See the [v1.0 system design](../docs/Rhythm%
 5. **Snooze Reset**: Snooze counts are preserved for learning (not reset daily)
 
 6. **Voice Input**:
-   - Press-and-hold threshold: 0.3 seconds
+   - Tap the waveform in the chat bar to start dictation. Stop to edit the text before sending.
    - Maximum recording duration: 60 seconds
 
 7. **Offline Mode**: Tasks created offline are marked dirty and sync when connection returns
@@ -264,10 +265,11 @@ Simplified Chinese and Traditional Chinese. The app currently transcribes Mandar
 **Add Task** (添加任务) opens a text draft without starting the microphone.
 
 Rhythm opens in the foreground. Unlock if prompted and grant microphone and
-speech recognition access. When the listening screen appears, dictate your
-schedule and tap **说好了** to preview it. Saving requires confirmation.
-Repeated triggers during recording leave the session running. From the keyboard
-or interruption screen, trigger again to append to your draft. Returning from
+speech recognition access. Dictate from the chat input bar and tap Stop
+(**说好了**) to return to your editable draft. Send it to review the proposed
+items in the chat. Saving a proposed schedule requires confirmation.
+Repeated triggers during recording leave the session running. Trigger again after switching to
+the keyboard or after an interruption to append to your draft. Returning from
 the background alone never restarts recording.
 
 The [simulator tests](RhythmUITests/BuddyShortcutUITests.swift) use simulated
@@ -275,7 +277,7 @@ speech. Check Siri recognition, Action Button assignment, lock screen behavior
 and real audio capture on an iPhone using the [device checklist](../docs/buddy-ios.md#验证).
 
 Both intents use the [immediate foreground mode](https://developer.apple.com/documentation/appintents/appintent/supportedmodes).
-The app keeps the latest launch request in memory until an active capture page
+The app keeps the latest launch request in memory until the active chat
 accepts it. An unclaimed request expires after 30 seconds. The speech service
 uses a recording-only audio session and retries a temporary handoff from Siri
 at most twice. The [audio ducking option](https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/duckothers)

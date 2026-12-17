@@ -7,7 +7,6 @@ final class BuddyCaptureUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-BuddyUITest"]
         app.launch()
-        tap("buddy.type", in: app)
         return app
     }
 
@@ -46,6 +45,7 @@ final class BuddyCaptureUITests: XCTestCase {
         XCTAssertTrue(button(containing: "123", in: app).waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["capture.item.1"].exists)
         tap("capture.confirm", in: app)
+        tap("chat.link", in: app)
         XCTAssertTrue(app.staticTexts["待安排"].waitForExistence(timeout: 8))
         XCTAssertTrue(button(containing: "123", in: app).exists)
         XCTAssertTrue(button(containing: "Walk", in: app).exists)
@@ -58,6 +58,7 @@ final class BuddyCaptureUITests: XCTestCase {
         tap("capture.preview", in: app)
         tap("capture.restart", in: app)
         tap("capture.inbox", in: app)
+        tap("chat.link", in: app)
         XCTAssertTrue(app.staticTexts["待安排"].waitForExistence(timeout: 8))
         XCTAssertTrue(button(containing: "Write and Draw", in: app).exists)
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Write'")).count, 1)
@@ -69,6 +70,7 @@ final class BuddyCaptureUITests: XCTestCase {
         write("Read tomorrow", in: app)
         tap("capture.preview", in: app)
         tap("capture.confirm", in: app)
+        tap("chat.link", in: app)
         XCTAssertTrue(app.buttons["calendar.add"].waitForExistence(timeout: 8))
     }
 
@@ -81,7 +83,35 @@ final class BuddyCaptureUITests: XCTestCase {
         tap("capture.conflict.accept", in: app)
         XCTAssertTrue(app.buttons["capture.item.1"].waitForExistence(timeout: 8))
         tap("capture.confirm", in: app)
+        tap("chat.link", in: app)
         XCTAssertTrue(app.buttons["calendar.add"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testMessagesAndUnconfirmedDraftSurviveSwitchingTabs() {
+        let app = openCapture()
+        write("Hello", in: app)
+        tap("capture.preview", in: app)
+        XCTAssertTrue(app.staticTexts["chat.buddy"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["chat.user"].label, "Hello")
+        XCTAssertFalse(app.buttons["capture.confirm"].exists)
+
+        write("Write report", in: app)
+        tap("收起键盘", in: app)
+        tap("buddy.tasks", in: app)
+        tap("buddy.chat", in: app)
+        let field = app.descendants(matching: .any).matching(identifier: "capture.text").firstMatch
+        XCTAssertEqual(field.value as? String, "Write report")
+        tap("capture.preview", in: app)
+        XCTAssertTrue(app.buttons["capture.confirm"].waitForExistence(timeout: 5))
+        tap("buddy.calendar", in: app)
+        tap("buddy.chat", in: app)
+        tap("capture.confirm", in: app)
+        XCTAssertTrue(app.buttons["chat.link"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts.matching(identifier: "chat.user").count, 2)
+        tap("chat.link", in: app)
+        XCTAssertTrue(button(containing: "Write report", in: app).waitForExistence(timeout: 6))
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Write report'")).count, 1)
     }
 
     @MainActor
@@ -111,6 +141,7 @@ final class BuddyCaptureUITests: XCTestCase {
         XCTAssertTrue(interview.waitForExistence(timeout: 8))
         XCTAssertTrue(interview.label.contains("任务"))
         tap("capture.confirm", in: app)
+        tap("chat.link", in: app)
         XCTAssertTrue(app.buttons["calendar.add"].waitForExistence(timeout: 8))
     }
 

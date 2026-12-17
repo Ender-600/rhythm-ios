@@ -46,26 +46,17 @@ extension BuddyStore {
     }
 }
 
-private struct ChatTail: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        p.move(to: .zero)
-        p.addLine(to: CGPoint(x: rect.maxX, y: 0))
-        p.addQuadCurve(to: CGPoint(x: 0, y: rect.maxY), control: CGPoint(x: rect.midX, y: rect.maxY))
-        p.addQuadCurve(to: .zero, control: CGPoint(x: 6, y: rect.midY))
-        return p
-    }
-}
-
 struct BuddyHome: View {
     @Environment(BuddyStore.self) private var store
     @Query private var tasks: [RhythmTask]
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var entered = false
+    let expanded: Bool
+    let idle: Bool
+    let type: () -> Void
+    let today: () -> Void
     @State private var invitation: ProactiveInteraction?
 
-    private var visible: Bool { store.path.isEmpty && scenePhase == .active }
+    private var visible: Bool { idle && store.tab == .chat && store.path.isEmpty && scenePhase == .active }
 
     private func refreshInvitation() {
         guard visible else { invitation = nil; return }
@@ -79,42 +70,38 @@ struct BuddyHome: View {
             let muted = store.quietToday || !store.checkIn || NotificationScheduler.isMuted(now, from: store.muteStart, to: store.muteEnd)
             let recent = visible && !muted ? tasks.first { $0.id == invitation?.trigger.taskID } : nil
             let next = BuddyDecisions.upcoming(tasks, now: now).first
-            GeometryReader { geo in
-                ScrollView {
-                    VStack(spacing: 0) {
-                        header
-                        Spacer(minLength: 18)
-                        bubble(recent, muted: muted, empty: tasks.isEmpty)
-                            .id(invitation?.id)
-                            .onAppear {
-                                if let invitation, recent != nil, invitation.reservedAt != nil {
-                                    _ = store.proactiveCoordinator.shown(invitation, at: .now)
-                                }
-                            }
+            VStack(spacing: 16) {
+                if idle && (expanded || recent != nil) {
+                    Text(now.formatted(.dateTime.month().day().weekday(.wide).locale(Locale(identifier: "zh_CN"))))
+                        .font(.footnote.weight(.medium)).foregroundStyle(BuddyStyle.muted)
+                        .padding(.vertical, 4)
+                    HStack(alignment: .bottom, spacing: 8) {
                         Button {
                             if let recent, let invitation {
                                 if invitation.trigger.topic == .reflection { store.push(.chat(recent.id)) }
                                 else { openTask(recent, invitation: invitation) }
-                            }
-                            else { store.push(.note(nil)) }
+                            } else { type() }
                         } label: {
-                            BuddyMascot(mood: muted ? .sleepy : .happy)
-                                .frame(height: max(145, min(229, geo.size.height * 0.29)))
-                        }.accessibilityLabel("和搭子聊聊")
-                            .padding(.top, 14)
-                        replies(recent)
-                            .padding(.top, 19)
-                        Spacer(minLength: 25)
-                        ticket(next)
-                        BuddyVoiceBar().padding(.top, 14)
+                            HStack(alignment: .bottom, spacing: 8) {
+                                BuddyMascot(mood: muted ? .sleepy : .happy)
+                                    .frame(width: 105, height: 102)
+                                    .accessibilityHidden(true)
+                                bubble(recent, muted: muted, empty: tasks.isEmpty)
+                            }
+                        }
+                        .accessibilityIdentifier("buddy.invitation")
+                        .accessibilityHint("和搭子聊聊")
+                        .id(invitation?.id)
+                        .onAppear {
+                            if let invitation, recent != nil, invitation.reservedAt != nil {
+                                _ = store.proactiveCoordinator.shown(invitation, at: .now)
+                            }
+                        }
+                        Spacer(minLength: 0)
                     }
-                    .frame(maxWidth: 495)
-                    .frame(minHeight: max(0, geo.size.height - 10))
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 22).padding(.bottom, 10)
+                    replies(recent)
+                    if expanded, next != nil { ticket(next).padding(.top, 5) }
                 }
-                .scrollIndicators(.hidden)
-                .scrollBounceBehavior(.basedOnSize)
             }
             .onChange(of: timeline.date) { refreshInvitation() }
         }
@@ -124,28 +111,6 @@ struct BuddyHome: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in refreshInvitation() }
         .onDisappear { invitation = nil }
-        .onAppear {
-            guard !entered else { return }
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.18)) { entered = true }
-        }
-    }
-
-    private var header: some View {
-        HStack(spacing: 9) {
-            Button { store.push(.memory) } label: {
-                HStack(spacing: 0) {
-                    Text("Rhythm")
-                    Text(".").foregroundStyle(BuddyStyle.hot)
-                }
-                .font(.system(size: 31, weight: .heavy)).tracking(-1.7)
-                .lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: 44)
-            }.accessibilityLabel("Rhythm 我的记忆").accessibilityIdentifier("buddy.memory")
-            Spacer(minLength: 0)
-            BuddyCircle("tray", "待安排") { store.push(.inbox) }.accessibilityIdentifier("buddy.inbox")
-            BuddyCircle(store.quietToday ? "bell.slash" : "slider.horizontal.3", "偏好设置") {
-                store.push(.settings)
-            }.accessibilityIdentifier("buddy.settings")
-        }.padding(.top, 7)
     }
 
     private func bubble(_ recent: RhythmTask?, muted: Bool, empty: Bool) -> some View {
@@ -153,7 +118,7 @@ struct BuddyHome: View {
         if let recent, let invitation {
             switch invitation.trigger.topic {
             case .reflection:
-                greeting = recent.isInterview ? "刚才的面试，\n有什么想记下来？" : "「\(recent.title)」\n感觉怎么样？"
+                greeting = recent.isInterview ? "面试结束了，\n点这里回顾一下" : "「\(recent.title)」\n点这里回顾一下"
             case .deadline:
                 greeting = "「\(recent.title)」截止前\n空档不够，要调整吗？"
             case .repeatedDelay:
@@ -162,20 +127,18 @@ struct BuddyHome: View {
         } else if muted {
             greeting = "好呀，\n想聊的时候叫我。"
         } else if empty {
-            greeting = "嗨，今天想\n做点什么？"
+            greeting = "嗨，今天想做点什么？\n我来帮你安排。"
         } else {
-            greeting = "我在呢，\n慢慢来就好。"
+            greeting = "我在呢。\n今天有什么计划？"
         }
         return Text(greeting)
-            .font(.system(size: 28, weight: .bold)).tracking(-0.7).lineSpacing(4)
-            .lineLimit(3).minimumScaleFactor(0.76).multilineTextAlignment(.leading)
-            .padding(.horizontal, 30).padding(.vertical, 22)
-            .buddyCard(radius: 35)
-            .overlay(alignment: .bottomLeading) {
-                ChatTail().fill(.white).frame(width: 39, height: 30).offset(x: 30, y: 17)
-            }.compositingGroup().shadow(color: BuddyStyle.lilac, radius: 0, y: 4)
-            .rotationEffect(.degrees(entered ? 2.6 : -2)).scaleEffect(entered ? 1 : 0.9)
-            .padding(.leading, 40)
+            .font(.title3.weight(.semibold)).lineSpacing(4)
+            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 18).padding(.vertical, 16)
+            .background(.white, in: UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 6,
+                                                            bottomTrailingRadius: 24, topTrailingRadius: 24))
+            .shadow(color: BuddyStyle.lilac, radius: 0, y: 3)
+            .padding(.bottom, 13)
     }
 
     private func openTask(_ item: RhythmTask, invitation: ProactiveInteraction) {
@@ -201,10 +164,10 @@ struct BuddyHome: View {
                 }
                 ProactiveOptions(invitation: invitation) { self.invitation = nil }
             } else if tasks.isEmpty {
-                BuddyPill(title: "记一件事", symbol: "plus") { store.push(.capture(false)) }
-                BuddyPill(title: "看看今天", symbol: "calendar") { store.push(.empty) }
+                BuddyPill(title: "记一件事", symbol: "plus", action: type)
+                BuddyPill(title: "看看今天", symbol: "calendar", action: today)
             } else {
-                BuddyPill(title: "说点什么", symbol: "message") { store.push(.note(nil)) }
+                BuddyPill(title: "看看今天", symbol: "calendar", action: today)
                 BuddyPill(title: "翻翻记忆", symbol: "book") { store.push(.memory) }
             }
         }.lineLimit(1).minimumScaleFactor(0.75)
@@ -285,31 +248,24 @@ struct ProactiveOptions: View {
     }
 }
 
-struct BuddyVoiceBar: View {
+struct BuddyChatHeader: View {
     @Environment(BuddyStore.self) private var store
-    var conversationID: UUID?
-
-    private func open(voice: Bool) {
-        if let conversationID {
-            store.push(.note(conversationID, input: voice ? .voice : .keyboard))
-        } else {
-            store.push(.capture(voice))
-        }
-    }
-
     var body: some View {
-        HStack(spacing: 0) {
-            Button { open(voice: true) } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: "waveform").font(.title2)
-                    Text(conversationID == nil ? "和我说说" : "接着说").font(.system(size: 17, weight: .semibold))
-                }.padding(.leading, 42).frame(maxWidth: .infinity, minHeight: 62).contentShape(Rectangle())
-            }.accessibilityIdentifier("buddy.voice")
-            Button { open(voice: false) } label: {
-                Image(systemName: "keyboard").font(.title3).frame(width: 44, height: 44)
-                    .background(.white.opacity(0.15), in: Circle())
-            }.padding(.trailing, 9).accessibilityLabel("用键盘输入").accessibilityIdentifier("buddy.type")
-        }.foregroundStyle(.white).background(BuddyStyle.ink, in: Capsule())
+        HStack(spacing: 9) {
+            Button { store.push(.memory) } label: {
+                HStack(spacing: 0) {
+                    Text("Rhythm")
+                    Text(".").foregroundStyle(BuddyStyle.hot)
+                }
+                .font(.system(size: 31, weight: .heavy)).tracking(-1.7)
+                .lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: 44)
+            }.accessibilityLabel("Rhythm 我的记忆").accessibilityIdentifier("buddy.memory")
+            Spacer(minLength: 0)
+            BuddyCircle("tray", "待安排") { store.push(.inbox) }.accessibilityIdentifier("buddy.inbox")
+            BuddyCircle(store.quietToday ? "bell.slash" : "slider.horizontal.3", "偏好设置") {
+                store.push(.settings)
+            }.accessibilityIdentifier("buddy.settings")
+        }.padding(.horizontal, 20).padding(.vertical, 6)
     }
-}
 
+}

@@ -36,6 +36,11 @@ final class BuddyShortcutUITests: XCTestCase {
         assertListening(app, starts: 1)
 
         tap("说好了", in: app)
+        let edited = app.descendants(matching: .any).matching(identifier: "capture.text").firstMatch
+        XCTAssertTrue(edited.waitForExistence(timeout: 6))
+        XCTAssertEqual(edited.value as? String, transcript)
+        XCTAssertFalse(app.buttons["capture.confirm"].exists)
+        tap("capture.preview", in: app)
         XCTAssertTrue(app.buttons["capture.confirm"].waitForExistence(timeout: 6))
         tap(shortcut, in: app)
         XCTAssertTrue(app.buttons["capture.confirm"].exists)
@@ -73,8 +78,7 @@ final class BuddyShortcutUITests: XCTestCase {
         tap("取消", in: app)
         XCTAssertTrue(field.waitForExistence(timeout: 6))
         XCTAssertEqual(field.value as? String, interruptedDraft)
-        tap("capture.back", in: app)
-        XCTAssertTrue(app.buttons["buddy.type"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["buddy.tasks"].waitForExistence(timeout: 6))
     }
 
     func testVoiceOffNeverStartsRecordingAndOffersKeyboard() {
@@ -82,7 +86,7 @@ final class BuddyShortcutUITests: XCTestCase {
         XCTAssertTrue(app.buttons["前往语音设置"].waitForExistence(timeout: 6))
         tap(shortcut, in: app)
         tap("改用键盘", in: app)
-        XCTAssertTrue(app.buttons["capture.preview"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.descendants(matching: .any)["capture.text"].waitForExistence(timeout: 6))
         XCTAssertEqual(app.buttons[shortcut].value as? String, "0")
         tap("capture.back", in: app)
         XCTAssertTrue(app.buttons["buddy.begin"].waitForExistence(timeout: 6))
@@ -91,12 +95,34 @@ final class BuddyShortcutUITests: XCTestCase {
     func testWarmShortcutAndHomeMicrophoneShareOneSession() {
         let app = launch()
         tap("buddy.voice", in: app)
+        XCTAssertTrue(app.buttons["buddy.tasks"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["buddy.memory"].exists)
+        XCTAssertFalse(app.staticTexts["语音记录"].exists)
         assertListening(app, starts: 1)
         tap(shortcut, in: app)
         assertListening(app, starts: 1)
         tap("取消", in: app)
-        XCTAssertTrue(app.buttons["buddy.type"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["buddy.chat"].waitForExistence(timeout: 6))
         tap(shortcut, in: app)
+        assertListening(app, starts: 2)
+    }
+
+    func testLeavingTheChatPausesDictationAndKeepsTheTranscript() {
+        let app = launch()
+        tap("buddy.voice", in: app)
+        assertListening(app, starts: 1)
+        tap("buddy.tasks", in: app)
+        XCTAssertTrue(app.buttons["tasks.filter.inbox"].waitForExistence(timeout: 6))
+        XCTAssertEqual(app.buttons.matching(identifier: "buddy.chat").count, 1)
+        XCTAssertFalse(app.buttons["buddy.voice"].exists)
+        tap("buddy.chat", in: app)
+        XCTAssertTrue(app.buttons["再说一次"].waitForExistence(timeout: 6))
+        let field = app.descendants(matching: .any).matching(identifier: "capture.text").firstMatch
+        XCTAssertEqual(field.value as? String, transcript)
+        XCTAssertFalse(app.buttons["说好了"].exists)
+        XCTAssertFalse(app.buttons["capture.confirm"].exists)
+        XCTAssertEqual(app.buttons[shortcut].value as? String, "1")
+        tap("再说一次", in: app)
         assertListening(app, starts: 2)
     }
 

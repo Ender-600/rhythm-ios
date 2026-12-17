@@ -13,50 +13,7 @@ struct BuddyCaptureQuote: View {
     }
 }
 
-struct BuddyListeningPage: View {
-    let speech: SpeechService
-    let recording: Bool
-    let finishing: Bool
-    let finish: () -> Void
-    let cancel: () -> Void
-
-    var body: some View {
-        BuddyTaskBody {
-            Spacer(minLength: 10)
-            BuddyMascot(mood: .headphones).frame(width: 185, height: 161)
-            Spacer(minLength: 5)
-            HStack(spacing: 8) {
-                Circle().fill(BuddyStyle.hot).frame(width: 9, height: 9)
-                Text(finishing ? "正在转写…" : recording ? "正在听 · \(speech.formattedDuration)" : "准备录音…")
-                    .font(.subheadline.weight(.semibold)).monospacedDigit()
-                    .foregroundStyle(BuddyStyle.muted)
-            }
-            Text(recording && speech.hasTranscript ? speech.currentTranscript : "想安排什么？")
-                .font(.system(size: 25, weight: .semibold))
-                .lineSpacing(9).multilineTextAlignment(.center)
-                .lineLimit(6).minimumScaleFactor(0.8)
-                .frame(minHeight: 81)
-            Spacer(minLength: 8)
-            BuddySpeechMeter(speech: speech)
-            Spacer(minLength: 2)
-        }
-        HStack(spacing: 8) {
-            Button("取消", action: cancel).frame(maxWidth: .infinity, minHeight: 44)
-            Button(action: finish) {
-                Image(systemName: "stop.fill").font(.system(size: 23)).foregroundStyle(.white)
-                    .frame(width: 72, height: 72).background(BuddyStyle.hot, in: Circle())
-                    .padding(7).background(.white.opacity(0.65), in: Circle())
-            }
-            .accessibilityLabel("结束录音并预览")
-            .disabled(!recording || finishing)
-            Button("说好了", action: finish).frame(maxWidth: .infinity, minHeight: 44).disabled(!recording || finishing)
-        }
-        .font(.callout.weight(.medium))
-        .padding(.horizontal, 21).padding(.bottom, 9)
-    }
-}
-
-private struct BuddySpeechMeter: View {
+struct BuddySpeechMeter: View {
     let speech: SpeechService
     @State private var samples: [Float] = Array(repeating: 0, count: 45)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -72,7 +29,7 @@ private struct BuddySpeechMeter: View {
                              with: .color(BuddyStyle.ink.opacity(amplitude > 0.03 ? 1 : 0.25)))
             }
         }
-        .frame(height: 64).padding(.horizontal, 14)
+        .frame(height: 26)
         .accessibilityHidden(true)
         .task {
             guard !reduceMotion else { return }
@@ -86,7 +43,7 @@ private struct BuddySpeechMeter: View {
 }
 
 struct BuddyReviewPage: View {
-    let text: String
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Binding var drafts: [BuddyCaptureDraft]
     let edit: (Int) -> Void
     let confirm: () -> Void
@@ -115,23 +72,14 @@ struct BuddyReviewPage: View {
     }
 
     var body: some View {
-        BuddyTaskBody {
-            Spacer(minLength: 0)
-            Text(text).font(.callout).lineSpacing(6)
-                .padding(.horizontal, 19).padding(.vertical, 16).foregroundStyle(.white)
-                .background(BuddyStyle.ink, in: UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 24, bottomTrailingRadius: 5, topTrailingRadius: 24))
-                .padding(.leading, 50)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            Spacer(minLength: 0)
-            BuddyHint(prompt)
-            Spacer(minLength: 0)
-            VStack(spacing: 0) {
-                ForEach(drafts.indices, id: \.self) { i in
-                    if i > 0 { Divider() }
-                    row(i)
-                }
+        VStack(alignment: .leading, spacing: 13) {
+            Text(prompt)
+                .font(.body.weight(.medium)).lineSpacing(3)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(drafts.indices, id: \.self) { i in
+                Divider()
+                row(i)
             }
-            .padding(.horizontal, 17).buddyCard(radius: 26)
             if chosen.count > 1 && chosen.contains(where: { $0.action == .delete }) {
                 BuddyTaskTip(symbol: "lock", text: "删除需要逐项确认，请仅勾选要删除的一项。")
             }
@@ -141,12 +89,30 @@ struct BuddyReviewPage: View {
             if chosen.contains(where: { ($0.action == nil || $0.isMove) && ($0.end ?? .distantFuture) <= Date.now }) {
                 BuddyTaskTip(symbol: "clock", text: "有一项安排的时间已过，请确认是否需要修改。")
             }
-            Spacer(minLength: 0)
+            actions
         }
-        BuddyTaskActions {
-            BuddyPrimary(cta, icon: "checkmark", action: confirm)
-                .accessibilityIdentifier("capture.confirm").disabled(chosen.isEmpty)
-            BuddySecondary("重新输入", action: restart).accessibilityIdentifier("capture.restart")
+        .foregroundStyle(BuddyStyle.ink)
+        .padding(16)
+        .buddyCard(radius: 22)
+    }
+
+    private var actions: some View {
+        let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            Button(action: restart) {
+                Text("重新输入").font(.subheadline.weight(.medium)).foregroundStyle(BuddyStyle.muted)
+                    .padding(.horizontal, 6).frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("capture.restart")
+            Button(action: confirm) {
+                Text(cta).font(.body.weight(.semibold))
+                    .foregroundStyle(.white).multilineTextAlignment(.center)
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(BuddyStyle.ink, in: Capsule())
+            }
+            .disabled(chosen.isEmpty).opacity(chosen.isEmpty ? 0.5 : 1)
+            .accessibilityIdentifier("capture.confirm")
         }
     }
 
@@ -159,49 +125,67 @@ struct BuddyReviewPage: View {
         return prefix + (draft.itemType == .event ? "需选择活动时间" : "待安排")
     }
 
+    @ViewBuilder private func typeLabel(_ item: BuddyCaptureDraft) -> some View {
+        if item.action != nil && item.targetID == nil {
+            Label(item.verb, systemImage: item.symbol).font(.subheadline.weight(.semibold))
+        } else {
+            let event = item.itemType == .event
+            let label = item.needsConfirmation ? "可能是\(item.itemType.label)" : item.itemType.label
+            let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) :
+                AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                HStack(spacing: 5) {
+                    Image(systemName: event ? "calendar" : "checklist").accessibilityHidden(true)
+                    Text(label)
+                }
+                .font(.caption.weight(.bold))
+                .padding(.horizontal, 9).padding(.vertical, 5)
+                .buddyCard(item.needsConfirmation ? BuddyStyle.lemon : (event ? BuddyStyle.paper : BuddyStyle.green), radius: 9)
+                .layoutPriority(1)
+                Text(item.needsConfirmation ? "待核对" : item.movePolicy.label + (item.isInterview ? " · 面试" : ""))
+                    .font(.caption.weight(.medium)).foregroundStyle(BuddyStyle.muted)
+            }
+        }
+    }
+
     private func row(_ i: Int) -> some View {
         let item = drafts[i]
-        return HStack(spacing: 10) {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5)) :
+            AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+        return layout {
             Button { edit(i) } label: {
-                HStack(spacing: 11) {
-                    Image(systemName: item.symbol).font(.title3)
-                        .frame(width: 43, height: 43)
-                        .buddyCard(i.isMultiple(of: 2) ? BuddyStyle.paper : BuddyStyle.lemon, radius: 15)
-                    VStack(alignment: .leading, spacing: 6) {
-                        if item.action == nil || item.targetID != nil {
-                            Text(item.needsConfirmation ? "待核对 · 可能是\(item.itemType.label)" :
-                                    "\(item.itemType.label) · \(item.movePolicy.label)" + (item.isInterview ? " · 面试" : ""))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(item.needsConfirmation ? BuddyStyle.hot : BuddyStyle.muted)
-                        }
-                        Text(subtitle(item)).font(.footnote.weight(.medium)).foregroundStyle(BuddyStyle.muted)
-                        Text(item.title).font(.headline).multilineTextAlignment(.leading)
-                        if let deadline = item.deadline {
-                            Text((item.deadlineIsHard ? "必须完成于 " : "期望完成于 ") + BuddyStyle.stamp(deadline))
-                                .font(.footnote).foregroundStyle(BuddyStyle.muted)
-                        }
-                        if item.estimatedFromHistory { Text("同系列估时 \(item.minutes) 分钟").font(.footnote) }
-                        if let message = item.planningMessage {
-                            Text(message).font(.footnote).foregroundStyle(BuddyStyle.muted)
-                        }
+                VStack(alignment: .leading, spacing: 6) {
+                    typeLabel(item)
+                    HStack(spacing: 6) {
+                        Text(item.title).font(.headline)
+                        Image(systemName: item.action == nil ? "pencil" : "chevron.right")
+                            .font(.caption.weight(.semibold)).accessibilityHidden(true)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    if i == 0 || drafts.count == 1 {
-                        Image(systemName: item.action == nil ? "pencil" : "chevron.right").font(.body)
+                    .foregroundStyle(item.action == .delete ? Color.red : BuddyStyle.ink)
+                    Text(subtitle(item)).font(.subheadline.weight(.medium)).monospacedDigit()
+                    if let deadline = item.deadline {
+                        Text((item.deadlineIsHard ? "必须完成于 " : "期望完成于 ") + BuddyStyle.stamp(deadline))
+                            .font(.footnote).foregroundStyle(BuddyStyle.muted)
+                    }
+                    if item.estimatedFromHistory { Text("同系列估时 \(item.minutes) 分钟").font(.footnote) }
+                    if let message = item.planningMessage {
+                        Text(message).font(.footnote).foregroundStyle(BuddyStyle.muted)
                     }
                 }
-                .foregroundStyle(item.action == .delete ? Color.red : BuddyStyle.ink)
-                .opacity(item.enabled ? 1 : 0.48)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .opacity(item.enabled ? 1 : 0.6)
                 .contentShape(Rectangle())
             }
             .accessibilityHint(item.action == nil ? "可修改这项安排" : "可重新选择事项")
             .accessibilityIdentifier("capture.item.\(i)")
             if drafts.count > 1 {
                 Toggle("保留\(item.title)", isOn: $drafts[i].enabled)
-                    .labelsHidden().tint(BuddyStyle.ink).fixedSize()
+                    .labelsHidden().tint(BuddyStyle.ink).fixedSize().frame(minHeight: 44)
+                    .accessibilityLabel("保留\(item.title)")
                     .accessibilityIdentifier("capture.keep.\(i)")
             }
-        }.padding(.vertical, 19)
+        }
     }
 }
 

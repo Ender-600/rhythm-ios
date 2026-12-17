@@ -15,7 +15,11 @@ enum BuddyStyle {
     }
 
     nonisolated static func time(_ date: Date) -> String {
-        date.formatted(.verbatim("\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)", locale: .current, timeZone: .current, calendar: .current))
+        time(date, in: .current)
+    }
+
+    nonisolated static func time(_ date: Date, in calendar: Calendar) -> String {
+        date.formatted(.verbatim("\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)", locale: .current, timeZone: calendar.timeZone, calendar: calendar))
     }
 
     nonisolated static func date(_ date: Date) -> String {

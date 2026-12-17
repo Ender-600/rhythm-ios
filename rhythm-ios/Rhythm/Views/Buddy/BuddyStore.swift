@@ -25,8 +25,8 @@ enum BuddyTab: String, CaseIterable {
 
 enum BuddyRoute: Hashable {
     case welcome, permissions, empty, inbox, search, calendar
-    case detail(UUID), edit(UUID), snooze(UUID), proposal(UUID, Date), focus(UUID), rest
-    case capture(Bool), chat(UUID, positive: Bool = false), note(UUID?, input: BuddyNoteInput = .manual)
+    case detail(UUID), edit(UUID), snooze(UUID), proposal(UUID, Date, fromCapture: Bool = false), focus(UUID), rest
+    case capture(Bool), chat(UUID, positive: Bool = false), note(UUID?)
     case rewrite(UUID), saved(UUID), memory, insight(UUID?)
     case settings, privacy, reminders, hours, account
 }
@@ -51,6 +51,8 @@ final class BuddyStore {
     var path: [BuddyRoute] = []
     var tab: BuddyTab = .chat
     var captureDraft = ""
+    var composerRequest: UUID?
+    var confirmedChatMove: UUID?
     var calendarEventID: UUID?
     var calendarDate = Date.now
     var calendarMode = "stacked"
@@ -235,7 +237,14 @@ final class BuddyStore {
         tab = .chat
         path.removeAll()
     }
-    func push(_ route: BuddyRoute) { path.append(route) }
+    func push(_ route: BuddyRoute) {
+        if route == .capture(false), onboarded {
+            home()
+            composerRequest = UUID()
+        } else {
+            path.append(route)
+        }
+    }
     func back() { if !path.isEmpty { path.removeLast() } }
     func showCalendar(_ date: Date, mode: String = "single") {
         calendarEventID = nil

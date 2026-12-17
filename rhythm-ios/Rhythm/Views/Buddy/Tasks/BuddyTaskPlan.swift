@@ -293,7 +293,7 @@ struct BuddyTaskPlan: View {
         guard case .suggest(let date) = source else { return }
         // A proposed move from dictation already has a time chosen by the user.
         // Keep it exact even outside of the automatic planning window.
-        if case .capture? = store.path.dropLast().last {
+        if case .proposal(_, _, true)? = store.path.last {
             requestedMove = true
             setSlot(date, minutes: item.buddyDurationMinutes)
             if !showConflictIfNeeded(schedule(from: date)) { move(.preview) }
@@ -504,7 +504,10 @@ struct BuddyTaskPlan: View {
             }
             store.feedback.respond(id: decisionID, taskID: item.id, accepted: true, appliedStart: start, appliedMinutes: targetMinutes)
         }
-        if requestedMove { store.captureDraft = "" }
+        if requestedMove {
+            store.captureDraft = ""
+            store.confirmedChatMove = item.id
+        }
         if source == .snooze {
             let option = choice ?? .custom(Int(start.timeIntervalSinceNow / 60))
             store.eventLogService.logTaskSnoozed(item, option: option, newTime: start)

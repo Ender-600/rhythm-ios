@@ -12,7 +12,7 @@
 
 Rhythm 有两个自然的入口。用户想安排事情时，可以说「今晚看书半小时」。一件重要的事确实结束后，搭子也可以在合适的空档问「刚才的面试，有没有一句想给下次的自己留着？」两条路径最终都要让用户少做一次重复的决定。
 
-底部导航把「搭子」「任务」「日历」分开。搭子处理对话，任务页回答「还有什么要做」，日历页回答「什么时候有安排」。
+底部导航把「搭子」「任务」「日历」分开。搭子用连续的消息气泡展示对话、核对卡和操作结果。语音和打字共用底部输入框，听写时仍能看见前面的消息。任务页回答「还有什么要做」，日历页回答「什么时候有安排」。
 
 ### 任务和活动
 
@@ -40,7 +40,7 @@ Rhythm 有两个自然的入口。用户想安排事情时，可以说「今晚�
 
 ## 2 当前系统
 
-**当前 Agent 的工作由三部分完成。** 解析服务理解一句指令，iOS 核对并执行操作，本机规则决定怎么找空档、何时显示问候。搭子聊天已有固定分支，后端目前提供单轮意图解析。
+**当前 Agent 的工作由三部分完成。** 解析服务理解一句指令，iOS 核对并执行操作，本机规则决定怎么找空档、何时显示问候。搭子在本机回答部分问候、任务数量和今明两天的安排。后端提供单轮意图解析，无法根据聊天历史理解「上一个」等指代。
 
 本机使用同一张 [RhythmTask](../rhythm-ios/Rhythm/Models/RhythmTask.swift) 表，分别存储 [ItemType、MovePolicy 和 EventOutcome](../rhythm-ios/Rhythm/Models/Enums/ItemType.swift)。任务可开始、暂停、完成或跳过。活动有自己的已安排、已参加、已取消状态。[BuddyStore](../rhythm-ios/Rhythm/Views/Buddy/BuddyStore.swift) 保存前验证活动起止。开始后用户才可确认参加，撤回确认可恢复原安排。活动不会进入任务专注、跳过或完成流程。取消活动会撤销本机提醒，外部 Apple 日历条目和已导出副本保留。见[生命周期测试](../rhythm-ios/RhythmTests/EventLifecycleTests.swift)。
 
@@ -49,15 +49,18 @@ Rhythm 有两个自然的入口。用户想安排事情时，可以说「今晚�
 ```mermaid
 flowchart TD
     Shortcut["Siri、快捷指令、已绑定的操作按钮"] --> Intent["语音记录 · QuickAddIntent"]
-    Intent --> Ready["前台录入页就绪后取一次请求"]
+    Intent --> Ready["前台聊天就绪后取一次请求"]
     Ready -->|可开始且已授权| Voice["语音 → Apple Speech 转写"]
     Ready -->|录音中或正在核对| Keep["保留当前会话或预览"]
     Ready -->|语音关闭或权限不足| Text["键盘输入"]
-    Home["首页点按语音"] --> Voice
-    Voice --> Input["Buddy 快速添加"]
+    Home["聊天输入栏点语音"] --> Voice
+    Voice -->|停止后可编辑| Input["同一个输入框中的文字草稿"]
     Title["添加任务 · 带标题的快捷指令"] -->|预填草稿| Text
     Text --> Input
-    Input -->|预览安排| API["FastAPI · /api/v1/parse"]
+    Input -->|发送| Route{"当前会话与消息内容"}
+    Route -->|回顾| Reflect["本机回应 · 另点保存才写随记"]
+    Route -->|已支持的问候和查询| Answer["本机回复气泡"]
+    Route -->|其他日程输入| API["FastAPI · /api/v1/parse"]
     API -->|已配置模型| Model["模型返回事项类型和时间意图"]
     API -->|未配置模型| Rules["Python 规则"]
     API -->|请求失败| Local["iOS 本地解析"]
@@ -68,12 +71,13 @@ flowchart TD
     Draft --> Kind{"类型清晰且活动有起止？"}
     Kind -->|否| Correct["用户选任务或活动，补全时段"]
     Correct --> Kind
-    Kind -->|是| Review["本机预览 · 灵活时段调用 AutoPlan"]
+    Kind -->|是| Review["聊天中的核对卡 · 灵活时段调用 AutoPlan"]
     Review -->|确认并复查约束| Save["BuddyStore · 保存到 SwiftData"]
     Review --> Decision["本机反馈 · 记录方案与实际选择"]
     Save -->|改期、完成、跳过、重新打开| Decision
     Decision -->|已开启且同系列有三条有效用时| Review
-    Input -->|明确作为任务放入待安排| Save
+    Input -->|存为任务| Save
+    Save --> Receipt["聊天回执 · 可打开任务、待安排或日历"]
     Save --> Plan["符合条件的任务进入 AutoPlan"]
     Calendar["获准读取的 Apple 日历忙时"] --> Plan
     Save --> Effects["更新界面、提醒和可选日历导出"]
@@ -82,12 +86,12 @@ flowchart TD
 ```
 
 1. [RhythmApp](../rhythm-ios/Rhythm/RhythmApp.swift) 创建 SwiftData 容器与 [BuddyStore](../rhythm-ios/Rhythm/Views/Buddy/BuddyStore.swift)。[MainTabView](../rhythm-ios/Rhythm/Views/MainTabView.swift) 用同一个会话连接首页、录入、日历、专注、随记和设置。[系统快捷指令](../rhythm-ios/Rhythm/Intents/QuickAddIntent.swift)提供「语音记录」和「添加任务」两个前台入口，包含[简体中文、繁体中文和英文口令](../rhythm-ios/Rhythm/Resources/AppShortcuts.xcstrings)。对 Siri 说「用 Rhythm 记一件事」或把操作按钮绑定到「语音记录」，都可以在 App 进入前台后开始普通话听写。「添加任务」只预填文字。
-2. [BuddyCaptureView](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureView.swift) 通过 [LLMService](../rhythm-ios/Rhythm/Services/LLMService.swift) 发送输入文本、时区与参考时间。[Context Builder](../rhythm-ios/Rhythm/Services/ContextBuilder.swift) 对普通新建请求不附带任务。「明天下午五点前完成周报」即使匹配到已有标题，也只发送新目标本身。操作已有事项时，先筛选标题、动作和时间相关候选，最多发送 20 条摘要，包含标题、类型、权限、任务状态、优先级和起止时间。只有明确指向本机活动标题的改期或取消操作才会附带对应活动。不提供本机 ID、外部日历条目、地点、出席结果或随记。语音转写依赖系统权限和识别可用性。「作为任务放入待安排」跳过解析，直接把原文保存为一条 Task。
+2. [BuddyCaptureView](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureView.swift) 先区分活动回顾和日程对话。[BuddyTurn](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyConversation.swift) 在本机回答已支持的简短问候和查询。其余日程输入通过 [LLMService](../rhythm-ios/Rhythm/Services/LLMService.swift) 发送输入文本、时区与参考时间。[Context Builder](../rhythm-ios/Rhythm/Services/ContextBuilder.swift) 对普通新建请求不附带任务。「明天下午五点前完成周报」即使匹配到已有标题，也只发送新目标本身。操作已有事项时，先筛选标题、动作和时间相关候选，最多发送 20 条摘要，包含标题、类型、权限、任务状态、优先级和起止时间。只有明确指向本机活动标题的改期或取消操作才会附带对应活动。不提供本机 ID、外部日历条目、地点、出席结果或随记。语音转写依赖系统权限和识别可用性。「存为任务」跳过解析，直接把原文保存为一条 Task。
 3. [FastAPI](../rhythm-backend/app/main.py) 提供 `GET /health` 和 `POST /api/v1/parse`。[解析器](../rhythm-backend/app/llm_client.py) 默认调用 OpenAI `gpt-6-luna`（[模型说明](https://developers.openai.com/api/docs/models/gpt-6-luna)），可用 `LLM_MODEL` 覆盖。Luna 通过 Chat Completions 使用 JSON 格式、`reasoning_effort=none` 和 `max_completion_tokens`，旧模型保留原采样参数。未配置密钥时使用后端规则，按[响应结构](../rhythm-backend/app/models.py)返回 `create_tasks`、`update_tasks`、`confidence` 和 `source`。为兼容旧客户端，两个数组保留原名，数组元素可表示任务或活动。服务验证类型、权限、时区、参考时刻、允许窗口和时长，限制最多 20 条摘要。服务未配置模型时使用[时间规则](../rhythm-backend/app/time_intent.py)。模型响应无效时返回 502，客户端可优先采用 [BuddyLocalParser](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyLocalParser.swift)。
 4. [VoiceIntentResult](../rhythm-ios/Rhythm/Models/VoiceIntent.swift) 在内存中标记实际生成结果的解析器。模型返回 `llm`，Python 规则返回 `backend_fallback`，iOS 本机规则标记 `ios_fallback`。服务未提供来源或值未知时留空。旧版后端结果被本机规则替换时，以最终采用的本机结果为准。来源不写入日历或同步日志。见[来源测试](../rhythm-ios/RhythmTests/IntentSourceTests.swift)。
-5. [BuddyCaptureDraft](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureDraft.swift) 保存可编辑副本。指代不清时请用户选对象，提交前复查目标状态、时段、截止、时长及同批任务冲突。核对页展示期限，在修正页可以设置、取消或切换硬截止。删除逐项确认，开始和继续走专注页。模型输出没有直接写入日历的权限。[录入排程](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCapturePlanning.swift) 先按允许范围和已授权偏好生成预览，确认时重新计算。若时段或采纳依据变化，需再次核对。没有可用空档时，新任务可留待安排，改期保留原安排。
+5. [BuddyCaptureDraft](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureDraft.swift) 保存可编辑副本。指代不清时请用户选对象，提交前复查目标状态、时段、截止、时长及同批任务冲突。核对卡展示期限，在修正页可以设置、取消或切换硬截止。删除逐项确认，开始和继续走专注页。模型输出没有直接写入日历的权限。[录入排程](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCapturePlanning.swift) 先按允许范围和已授权偏好生成预览，确认时重新计算。若时段或采纳依据变化，需再次核对。没有可用空档时，新任务可留待安排，改期保留原安排。
 
-[录入核对页](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCapturePages.swift)显示事项类型和移动权限。可逐项更正，类型不清或活动缺时间时要先补齐。活动没有空档时保留草稿，不能落入任务收件箱。明确指向活动的改期先核对原事项、权限与冲突，再由用户确认。取消活动的指令打开活动详情，不自动删除记录。旧版 Quick Add 视图仅处理明确的任务。系统里名为 Quick Add 的快捷指令进入当前的搭子录入页。
+[聊天核对卡](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCapturePages.swift)显示事项类型和移动权限。可逐项更正，类型不清或活动缺时间时要先补齐。活动没有空档时保留草稿，不能落入任务收件箱。明确指向活动的改期先核对原事项、权限与冲突，再由用户确认。取消活动的指令打开活动详情，不自动删除记录。旧版 Quick Add 视图仅处理明确的任务。系统里名为 Quick Add 的快捷指令唤起搭子对话里的听写。
 
 [任务清单](../rhythm-ios/Rhythm/Views/Buddy/Tasks/BuddyTaskList.swift)只列 Task，支持按标题搜索和查看已安排、待安排、已完成与已跳过的任务。点标题进入详情，点圆圈完成。待安排仍有单独的收件箱入口。
 
@@ -123,7 +127,7 @@ flowchart TD
 ### 2.4 数据在哪里
 
 - **本机**保存任务、活动、出席结果、原始输入、标签、变更、操作日志和随记。部分偏好在 `UserDefaults`。系统日历读取与写入分别控制，删除本机任务可能留下已导出的 Apple 日历副本。[CalendarService](../rhythm-ios/Rhythm/Services/CalendarService.swift) 在本机保存导出的修改时间与内容摘要，用于复查版本，不另存外部事件备注。已有导出丢失、被修改、改为重复活动或无法读取核验时，保留本机安排，停止覆盖或重建。
-- **解析**与**云同步**相互独立。关闭同步后，点「预览安排」仍可能把输入和相关事项摘要送到解析服务。Apple Speech 也未强制仅在设备上识别。
+- **解析**与**云同步**相互独立。关闭同步后，在搭子对话中发送日程指令仍可能把输入和相关事项摘要送到解析服务。Apple Speech 也未强制仅在设备上识别。
 - **可选云同步**由 iOS [SyncService](../rhythm-ios/Rhythm/Services/SyncService.swift) 直连 Supabase。登录、联网并开启后，向 `tasks` 上传有变化的任务与活动，向 `event_logs` 上传操作日志。当前未实现完整双向同步。新事项可能带 `utterance_text`，日志元数据可能含标题。活动出席或取消结果、随记、偏好和估时历史留在本机。
 
 ## 3 目标架构
@@ -198,13 +202,17 @@ flowchart TD
 
 **出席与完成分开记录。** 活动从已安排转为已参加或已取消。更正前先恢复为已安排。「已参加并结束」用确认时刻记录实际结束，不写任务完成时间或用时。活动可能涉及其他参与者，v1.0 只开放固定和改期前确认。模型无权授予自动移动权限，本机遇到带 `automatic` 的活动会按固定处理。
 
-### 3.2 前台语音会话
+### 3.2 搭子对话与前台听写
 
-[CaptureShortcutRouter](../rhythm-ios/Rhythm/Intents/CaptureShortcutRouter.swift) 在 App 进程的主线程保存最新一条待处理请求。冷启动时可以先收到请求，再创建窗口。导航只负责展示录入页，页面在前台取走请求后才尝试录音。等待满 30 秒或 App 再次进入后台，请求失效。待处理请求不写入磁盘、日程或同步日志。
+[主导航](../rhythm-ios/Rhythm/Views/MainTabView.swift) 在切换底部标签时保留搭子对话。未发送的文字、待核对的草稿和已完成的消息轮次随当前界面保留，不保存完整聊天记录，也不把历史气泡附到解析请求里。点发送后，核对卡和结果留在消息流中。选对象、改字段、处理冲突、确认删除或进入专注沿用专门的交互。保存成功后，可从回执查看对应列表或日历。
 
-- 已在输入页或中断页时，新的语音请求沿用当前草稿。等待授权、录音和收尾期间的重复触发不会重开麦克风，也不会排队到停止后执行。解析、核对、修正、冲突处理期间保留当前内容。随记听写占用麦克风、录入页被其他页面覆盖或日历弹窗打开时，不另开录音。
+从主动邀请点「回顾」或「超顺利」进入与该事项关联的对话。回顾内容绕过日程解析，点「保存到记忆」才会写入本机随记。语音仍使用 Apple Speech，实际识别方式取决于系统。
+
+[CaptureShortcutRouter](../rhythm-ios/Rhythm/Intents/CaptureShortcutRouter.swift) 在 App 进程的主线程保存最新一条待处理请求。冷启动时可以先收到请求，再创建窗口。已完成引导时复用搭子标签，首次使用可单独打开同样的聊天输入界面。只有可见的前台对话取走请求后才尝试录音。等待满 30 秒或 App 再次进入后台，请求失效。待处理请求不写入磁盘、日程或同步日志。
+
+- 已在聊天输入或听写中断状态时，新的语音请求沿用当前草稿。等待授权、录音和收尾期间的重复触发不会重开麦克风，也不会排队到停止后执行。解析、核对、修正、冲突处理期间保留当前内容。随记听写占用麦克风、回顾或编辑尚未结束、录入被其他页面覆盖或日历弹窗打开时，保留原页面和草稿，提示用户完成当前操作后重新触发。
 - [SpeechService](../rhythm-ios/Rhythm/Services/SpeechService.swift) 检查麦克风和语音识别权限。Siri 仍在录音或音频优先级暂时不足时，每隔 150 毫秒重试一次，最多重试两次。关闭语音、拒绝权限或识别失败时允许改用键盘。[权限页](../rhythm-ios/Rhythm/Views/Buddy/BuddySettings.swift)显示中文口令示例。重新打开语音开关后仍需主动唤醒。进入后台或系统打断录音时保留已识别的文字，回到前台不自动续录。
-- 一次唤醒对应一轮录入。用户点「说好了」或录音达到时限后，转写结果与原草稿一起进入解析和预览，保存仍需确认。锁屏时遵循系统解锁要求，不在后台持续监听。
+- 听写中输入栏显示实时转写、计时和停止按钮。点停止、切换键盘或达到时限后，转写结果附在原草稿后面，用户编辑并发送后才会解析。取消听写恢复原草稿。切离对话时停止听写并尽量保留转写，返回后需手动继续。锁屏时遵循系统解锁要求，不在后台持续监听。
 
 ## 4 Memory
 
@@ -529,13 +537,24 @@ flowchart TD
 | 明天早上10:00到11:00有一场面试 | 12 月 18 日 10:00–11:00 | 正确创建 / 错判为改期，时间相同 | 12 月 18 日 10:00–10:30 |
 | 明晚12点到凌晨1点有一场面试 | 12 月 19 日 00:00–01:00 | 错判为改到 12 月 18 日 00:00–01:00 / 未生成解析草稿 | 12 月 18 日 12:00–12:30 |
 
-切换到 `gpt-6-luna` 后，以同一参考时刻将上表两句合并为一条请求，直接调用 FastAPI 得到 `source=llm`。两场均为新建的固定活动，日期、起止和 60 分钟时长均符合预期。这是一次带明确文字的实测，不覆盖语音识别或所有模型输出。模型配置和兼容参数另有离线单测。
+切换到 `gpt-6-luna` 后，以同一参考时刻将上表两句合并为一条请求，直接调用 FastAPI 得到 `source=llm`。两场均为新建的固定活动，日期、起止和 60 分钟时长均符合预期。模型配置和兼容参数另有离线单测。
+
+同日 21:45 在独立的 iPhone 16e 模拟器上用 `LiveInterviewTests` 分开发送上述两句。两个请求均收到 HTTP 200，iOS 记录的来源为 `llm`。再让同一客户端连接拒绝请求的本地端口，来源为 `ios_fallback`。以下为上海时区的 iOS 草稿，四份均为新建的固定活动。
+
+| 输入 | GPT-6 Luna 经 iOS 解码 | iOS 断连回退 |
+| --- | --- | --- |
+| 明天早上10:00到11:00有一场面试 | 12 月 18 日 10:00–11:00 | 12 月 18 日 10:00–10:30 |
+| 明晚12点到凌晨1点有一场面试 | 12 月 18 日 00:00–01:00 | 12 月 18 日 12:00–12:30 |
+
+**该对照联测未通过。** 第二句按「明晚结束后的午夜」应落在 12 月 19 日。线上单句草稿比预期早一天，与合并请求表现不同。断连时两份草稿均未识别出明确时长，使用了 30 分钟。日志能确认调用来源和最终草稿，不能据此区分模型原始输出和客户端转换各自的影响。测试未采集音频、未写入日程。
 
 ### 9.4 在 App 里核对
 
 **核对主导航。** 任务页按标题搜索，核对活动不会混入清单。进入日历切换「全部 / 活动 / 任务」，检查同一日期和搜索结果的类型一致，已排任务仍能从日历打开。见[导航联测](../rhythm-ios/RhythmUITests/BuddyNavigationUITests.swift)和[任务清单测试](../rhythm-ios/RhythmTests/BuddyTaskListTests.swift)。
 
-**先验证语音入口。** 在支持操作按钮的 iPhone 上，打开「设置 → 操作按钮 → 快捷指令」，选择 Rhythm 的「语音记录」。分别在 App 未运行、后台和前台，用按钮、快捷指令及 Siri 口令「用 Rhythm 开始语音记录」唤起。核对首次授权、拒绝权限、锁屏解锁、听写与预览。录音中连按应保持同一次录音，切换键盘后再按应保留文字并重新听写。中断后普通返回不续录，显式唤醒可继续。核对页重复唤醒不应写入或丢失草稿。
+**核对聊天。** 输入「你好」后添加一项任务，分别在发送前和核对中切换到其他标签再返回。文字与待确认卡应仍在，确认一次只写入一份。点回顾入口输入感受，不应出现日程卡。主动点保存后才能在记忆里找到它。见[聊天录入测试](../rhythm-ios/RhythmUITests/BuddyCaptureUITests.swift)和[回顾测试](../rhythm-ios/RhythmUITests/BuddyFlowUITests.swift)。[本机回复测试](../rhythm-ios/RhythmTests/BuddyConversationTests.swift)还检查问候后面带日程指令时不能被截断、未完成任务计数，以及跨年时明天的日期和日历链接一致。
+
+**验证语音入口。** 在支持操作按钮的 iPhone 上，打开「设置 → 操作按钮 → 快捷指令」，选择 Rhythm 的「语音记录」。分别在 App 未运行、后台和前台，用按钮、快捷指令及 Siri 口令「用 Rhythm 开始语音记录」唤起。核对首次授权、拒绝权限、锁屏解锁和原位听写。停止后应能修改文字，发送后才出现核对卡。录音中连按应保持同一次录音，切换键盘后再按应保留文字并重新听写。中断后普通返回不续录，显式唤醒可继续。核对页重复唤醒不应写入或丢失草稿。
 
 [路由测试](../rhythm-ios/RhythmTests/CaptureShortcutRouterTests.swift)覆盖冷启动、前台条件、过期和去重。[口令测试](../rhythm-ios/RhythmTests/ShortcutLocalizationTests.swift)验证编译后的三种语言资源。[音频测试](../rhythm-ios/RhythmTests/SpeechServiceTests.swift)模拟占用与取消。[界面测试](../rhythm-ios/RhythmUITests/BuddyShortcutUITests.swift)用测试替身验证录音启动次数和草稿保护。系统实际识别 Siri 口令、物理按钮、解锁及麦克风交接需要真机核验。
 

@@ -9,52 +9,45 @@ struct BuddyChat: View {
     var body: some View {
         let task = tasks.first { $0.id == taskID }
         let invitation = store.proactiveCoordinator.currentReview(taskID: taskID)
-        VStack(spacing: 0) {
-            BuddyHeader("和搭子聊聊") {
-                BuddyCircle("book", "翻翻记忆") { store.push(.memory) }
-            }
-            ScrollView {
-                VStack(spacing: 21) {
-                    if let task {
-                        Button {
-                            if task.itemType == .event { store.showEvent(task) }
-                            else { store.push(.detail(task.id)) }
-                        } label: {
-                            HStack {
-                                Image(systemName: "calendar")
-                                Text(task.title).lineLimit(1)
-                                if let end = task.confirmedActivityEnd ?? task.windowEnd {
-                                    Text("·  \(BuddyStyle.time(end)) 结束")
-                                }
-                                Image(systemName: "chevron.right")
-                            }.font(.subheadline).padding(.horizontal, 16).frame(minHeight: 45)
-                                .background(.white.opacity(0.68), in: Capsule())
+        VStack(spacing: 16) {
+            if let task {
+                Button {
+                    if task.itemType == .event { store.showEvent(task) }
+                    else { store.push(.detail(task.id)) }
+                } label: {
+                    HStack {
+                        Image(systemName: "calendar")
+                        Text(task.title).lineLimit(1)
+                        if let end = task.confirmedActivityEnd ?? task.windowEnd {
+                            Text("·  \(BuddyStyle.time(end)) 结束")
                         }
-                        BuddyHint(task.isInterview ? "面试结束啦！聊得怎么样？" : "刚才的\(task.title)，感觉怎么样？")
-                        if positive {
-                            Text("超顺利").fontWeight(.medium).foregroundStyle(.white)
-                                .accessibilityIdentifier("buddy.positiveReply")
-                                .padding(17).background(BuddyStyle.ink, in: UnevenRoundedRectangle(topLeadingRadius: 23, bottomLeadingRadius: 23, bottomTrailingRadius: 5, topTrailingRadius: 23))
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                            BuddyHint(task.isInterview ? "太好了！哪一刻让你觉得，\n“嗯，这题我答得真不错”？" : "太好了！有什么小细节，下次还想用上？")
+                        Image(systemName: "chevron.right")
+                    }.font(.subheadline).padding(.horizontal, 16).frame(minHeight: 45)
+                        .background(.white.opacity(0.68), in: Capsule())
+                }
+                BuddyHint(task.isInterview ? "面试结束啦！聊得怎么样？" : "刚才的\(task.title)，感觉怎么样？")
+                if positive {
+                    Text("超顺利").fontWeight(.medium).foregroundStyle(.white)
+                        .accessibilityIdentifier("buddy.positiveReply")
+                        .padding(17).background(BuddyStyle.ink, in: UnevenRoundedRectangle(topLeadingRadius: 23, bottomLeadingRadius: 23, bottomTrailingRadius: 5, topTrailingRadius: 23))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    BuddyHint(task.isInterview ? "太好了！哪一刻让你觉得，\n“嗯，这题我答得真不错”？" : "太好了！有什么小细节，下次还想用上？")
+                }
+                HStack {
+                    if positive {
+                        BuddyPill(title: "记下这一刻", symbol: "pencil.line") { store.push(.note(taskID)) }
+                    } else {
+                        BuddyPill(title: "超顺利", symbol: "face.smiling") {
+                            if let invitation { store.proactiveCoordinator.respond(invitation.id, .engaged, at: .now) }
+                            positive = true
                         }
-                        HStack {
-                            if positive {
-                                BuddyPill(title: "记下这一刻", symbol: "pencil.line") { store.push(.note(taskID)) }
-                            } else {
-                                BuddyPill(title: "超顺利", symbol: "face.smiling") {
-                                    if let invitation { store.proactiveCoordinator.respond(invitation.id, .engaged, at: .now) }
-                                    positive = true
-                                }
-                            }
-                            BuddyPill(title: "有点累", symbol: "cup.and.saucer") {
-                                if let invitation { store.proactiveCoordinator.respond(invitation.id, .engaged, at: .now) }
-                                store.suggestRest(tasks, after: task)
-                            }
-                        }
-                    } else { Text("关联事项已经移除，仍可记录感受。") }
-                }.padding(.horizontal, 21).padding(.vertical, 17)
-            }.scrollIndicators(.hidden)
+                    }
+                    BuddyPill(title: "有点累", symbol: "cup.and.saucer") {
+                        if let invitation { store.proactiveCoordinator.respond(invitation.id, .engaged, at: .now) }
+                        store.suggestRest(tasks, after: task)
+                    }
+                }
+            } else { Text("关联事项已经移除，仍可记录感受。") }
             HStack {
                 if let invitation, invitation.response == nil, !positive {
                     ProactiveOptions(invitation: invitation) { store.home() }.frame(maxWidth: .infinity)
@@ -63,20 +56,15 @@ struct BuddyChat: View {
                 }
                 BuddySecondary("休息 5 分钟") { store.push(.rest) }
             }
-            BuddyVoiceBar(conversationID: taskID)
-                .padding(.horizontal, 21).padding(.bottom, 8)
         }
     }
 }
-
-enum BuddyNoteInput: Hashable { case manual, keyboard, voice }
 
 struct BuddyNoteEditor: View {
     @Environment(BuddyStore.self) private var store
     @Query private var notes: [BuddyNote]
     let taskID: UUID?
     let noteID: UUID?
-    var input: BuddyNoteInput = .manual
     @State private var text = ""
     @State private var prefix = ""
     @State private var dictating = false
@@ -131,11 +119,6 @@ struct BuddyNoteEditor: View {
             guard !initialized else { return }
             text = original?.text ?? ""
             initialized = true
-            if input == .keyboard { focused = true }
-            if input == .voice {
-                if store.voiceEnabled && speech.permissionStatus.canRecord { dictation() }
-                else { store.toast("点击「使用语音输入」开启听写，也可以直接打字。") }
-            }
         }
         .onChange(of: speech.currentTranscript) { _, value in
             if dictating && !value.isEmpty { text = prefix + value }

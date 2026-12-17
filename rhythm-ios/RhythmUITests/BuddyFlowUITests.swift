@@ -56,14 +56,22 @@ final class BuddyFlowUITests: XCTestCase {
         XCTAssertFalse(app.buttons["超顺利"].exists)
     }
 
-    func testConversationKeyboardKeepsTaskAssociationAndCancelReturnsToChat() {
+    func testConversationKeepsTaskAssociationAndOnlySavesWhenAsked() {
         let app = launch()
-        tap("和搭子聊聊", app)
+        tap("buddy.invitation", app)
         XCTAssertTrue(app.buttons["超顺利"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["buddy.positiveReply"].exists)
-        tap("buddy.type", app)
-        XCTAssertTrue(app.staticTexts["产品经理面试"].waitForExistence(timeout: 6))
-        tap("先不记了", app)
-        XCTAssertTrue(app.buttons["超顺利"].waitForExistence(timeout: 5))
+        let field = app.descendants(matching: .any).matching(identifier: "capture.text").firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("A private thought")
+        tap("capture.preview", app)
+        XCTAssertTrue(app.staticTexts["chat.user"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["capture.confirm"].exists)
+        tap("chat.link", app)
+        let link = app.buttons["chat.link"].firstMatch
+        XCTAssertTrue(link.wait(for: \.label, toEqual: "打开我的记忆", timeout: 6))
+        tap("chat.link", app)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "A private thought")).firstMatch.waitForExistence(timeout: 5))
     }
 }

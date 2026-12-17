@@ -87,6 +87,50 @@ struct CaptureShortcutRouterTests {
         #expect(router.take(phase: .active) == nil)
     }
 
+    @Test func shortcutsKeepEditorsAndReflectionsAnywhereInTheStack() throws {
+        let router = CaptureShortcutRouter()
+        let store = try makeStore()
+        store.onboarded = true
+        store.captureDraft = "原来的草稿"
+        let id = UUID()
+        let paths: [[BuddyRoute]] = [
+            [.chat(id)], [.chat(id, positive: true), .memory], [.note(nil)], [.rewrite(id)],
+            [.detail(id), .edit(id)], [.snooze(id)], [.proposal(id, .now, fromCapture: true)],
+            [.focus(id)], [.rest], [.settings, .hours], [.account], [.permissions],
+            [.search], [.memory, .insight(id)], [.privacy]
+        ]
+        for path in paths {
+            for action in [CaptureShortcutRouter.Action.voice, .title("新增任务")] {
+                store.tab = .tasks
+                store.path = path
+                store.clearMessage()
+                router.submit(action)
+                router.present(in: store, phase: .active)
+                #expect(store.path == path)
+                #expect(store.tab == .tasks)
+                #expect(store.captureDraft == "原来的草稿")
+                #expect(store.message != nil)
+                store.home()
+                #expect(router.take(phase: .active) == nil)
+            }
+        }
+    }
+
+    @Test func shortcutFromBrowsingReturnsToChatAndDeliversOnce() throws {
+        let router = CaptureShortcutRouter()
+        let store = try makeStore()
+        store.onboarded = true
+        store.tab = .tasks
+        store.path = [.inbox, .detail(UUID())]
+        router.submit(.voice)
+        router.present(in: store, phase: .active)
+        #expect(store.path.isEmpty)
+        #expect(store.tab == .chat)
+        router.present(in: store, phase: .active)
+        #expect(router.take(phase: .active) == .voice)
+        #expect(router.take(phase: .active) == nil)
+    }
+
     @Test func calendarSheetMustNotHideAnActiveMicrophone() throws {
         let router = CaptureShortcutRouter()
         let store = try makeStore()
