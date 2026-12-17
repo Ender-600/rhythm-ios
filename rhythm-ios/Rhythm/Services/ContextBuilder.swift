@@ -1,8 +1,10 @@
 import Foundation
 
-/// The only type of task data that can cross the parsing boundary.
-/// IDs, notes, learned preferences, calendar appointments and history stay local.
+/// Only user-created, relevant summaries can cross the parsing boundary.
+/// No EventKit entries, IDs, attendance, notes, locations or learned preferences.
 struct ParseIntentTaskContext: Encodable, Equatable {
+    let itemType: ItemType
+    let movePolicy: MovePolicy
     let title: String
     let status: String
     let priority: String
@@ -10,6 +12,8 @@ struct ParseIntentTaskContext: Encodable, Equatable {
     let windowEnd: String?
 
     enum CodingKeys: String, CodingKey {
+        case itemType = "item_type"
+        case movePolicy = "move_policy"
         case title, status, priority
         case windowStart = "window_start"
         case windowEnd = "window_end"
@@ -20,7 +24,7 @@ enum ContextBuilder {
     static func parse(_ utterance: String, tasks: [RhythmTask], now: Date,
                       calendar: Calendar = .current) -> [ParseIntentTaskContext] {
         let text = utterance.lowercased()
-        let actions = ["开始","完成","跳过","删除","取消","暂停","继续","推迟","延后","延迟","往后","向后","改到","改成","改期","移到","挪到","做完","恢复","停止","下一项","刚才","刚刚","上一个","这件","那个"]
+        let actions = ["开始","完成","跳过","删除","取消","暂停","继续","推迟","延后","延迟","往后","向后","改到","改成","改期","移到","挪到","移动","改为","推到","做完","恢复","停止","下一项","刚才","刚刚","上一个","这件","那个"]
         let englishAction = #"\b(done|complete[d]?|finish(ed)?|start|resume|skip|snooze|pause|move|delete|reschedule|cancel|next (?:task|appointment|event|one))\b"#
         guard actions.contains(where: text.contains) ||
                 text.range(of: englishAction, options: .regularExpression) != nil else { return [] }
@@ -36,7 +40,14 @@ enum ContextBuilder {
            text.range(of: #"\b(?:start|resume|skip|snooze|pause|move|delete|reschedule|cancel)\b"#, options: .regularExpression) == nil {
             return []
         }
-        let candidates = tasks.filter { !$0.buddyCalendarEntry && $0.status != .done && !$0.title.isEmpty }
+        // Do not attach a user's whole calendar to "push it back". Only an
+        // explicit calendar operation may use a matching, scheduled local event.
+        let eventAction = text.range(of: #"改到|改成|改期|改为|移到|挪到|移动|推到|推迟|延后|往后|取消|删除|\b(?:move|reschedule|cancel|delete)\b"#,
+                                     options: .regularExpression) != nil
+        let candidates = tasks.filter { item in
+            guard item.isActiveItem, !item.title.isEmpty else { return false }
+            return item.itemType == .task || (eventAction && text.contains(item.title.lowercased()))
+        }
         let named = candidates.filter { text.contains($0.title.lowercased()) }
         let pool: [RhythmTask]
         if !named.isEmpty {
@@ -61,7 +72,8 @@ enum ContextBuilder {
             if a != b { return a < b }
             return lhs.id.uuidString < rhs.id.uuidString
         }.prefix(20).map {
-            ParseIntentTaskContext(title: $0.title, status: $0.statusRaw, priority: $0.priorityRaw,
+            ParseIntentTaskContext(itemType: $0.itemType, movePolicy: $0.movePolicy,
+                                   title: $0.title, status: $0.statusRaw, priority: $0.priorityRaw,
                                    windowStart: $0.windowStart.map(formatter.string),
                                    windowEnd: $0.windowEnd.map(formatter.string))
         }

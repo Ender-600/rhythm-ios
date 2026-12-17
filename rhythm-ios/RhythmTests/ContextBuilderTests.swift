@@ -31,6 +31,25 @@ import Testing
         #expect(ContextBuilder.parse("明天五点前完成周报，然后把周报改到今晚", tasks: [task], now: now).count == 1)
     }
 
+    @Test func eventsOnlyContributeMinimalSummariesForNamedEdits() throws {
+        let now = Date()
+        let event = RhythmTask(title: "周会", windowStart: now, windowEnd: now.addingTimeInterval(3600),
+                               itemType: .event, movePolicy: .fixed)
+        event.buddyLocation = "private venue"
+        event.notes = "private notes"
+        let other = RhythmTask(title: "面试", windowStart: now, itemType: .event)
+        let items = [event, other]
+        for input in ["开始周会", "完成周会", "帮我往后推半小时", "参加面试"] {
+            #expect(ContextBuilder.parse(input, tasks: items, now: now).isEmpty)
+        }
+        let row = ContextBuilder.parse("把周会改到明天", tasks: items, now: now)
+        #expect(row.count == 1 && row.first?.itemType == .event && row.first?.movePolicy == .fixed)
+        let encoded = String(decoding: try JSONEncoder().encode(row), as: UTF8.self)
+        #expect(encoded.contains("item_type") && encoded.contains("move_policy") && !encoded.contains("private"))
+        event.recordEventOutcome(.cancelled, now: now)
+        #expect(ContextBuilder.parse("取消周会", tasks: items, now: now).isEmpty)
+    }
+
     @Test func noCompletedOrExternalEvents() {
         let t = RhythmTask(title: "日历会议")
         t.buddyCalendarEntry = true

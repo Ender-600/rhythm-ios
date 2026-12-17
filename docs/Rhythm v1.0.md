@@ -70,7 +70,7 @@ flowchart TD
 ```
 
 1. [RhythmApp](../rhythm-ios/Rhythm/RhythmApp.swift) 创建 SwiftData 容器与 [BuddyStore](../rhythm-ios/Rhythm/Views/Buddy/BuddyStore.swift)。[MainTabView](../rhythm-ios/Rhythm/Views/MainTabView.swift) 用同一个会话连接首页、录入、日历、专注、随记和设置。
-2. [BuddyCaptureView](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureView.swift) 通过 [LLMService](../rhythm-ios/Rhythm/Services/LLMService.swift) 发送输入文本、时区与参考时间。[Context Builder](../rhythm-ios/Rhythm/Services/ContextBuilder.swift) 对普通新建请求不附带任务。「明天下午五点前完成周报」即使匹配到已有标题，也只发送新目标本身。需要操作已有任务时，先筛选标题、动作和时间相关候选，最多发送 20 条未完成任务的标题、状态、优先级和起止时间，不含本机 ID、外部日历条目或随记。语音转写依赖系统权限和识别可用性。「先放入待安排」跳过解析。
+2. [BuddyCaptureView](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureView.swift) 通过 [LLMService](../rhythm-ios/Rhythm/Services/LLMService.swift) 发送输入文本、时区与参考时间。[Context Builder](../rhythm-ios/Rhythm/Services/ContextBuilder.swift) 对普通新建请求不附带任务。「明天下午五点前完成周报」即使匹配到已有标题，也只发送新目标本身。操作已有事项时，先筛选标题、动作和时间相关候选，最多发送 20 条摘要，包含标题、类型、权限、任务状态、优先级和起止时间。只有明确指向本机活动标题的改期或取消操作才会附带对应活动。不提供本机 ID、外部日历条目、地点、出席结果或随记。语音转写依赖系统权限和识别可用性。「先放入待安排」跳过解析。
 3. [FastAPI](../rhythm-backend/app/main.py) 提供 `GET /health` 和 `POST /api/v1/parse`。[解析器](../rhythm-backend/app/llm_client.py) 调用兼容 OpenAI 的模型或走后端规则，按[响应结构](../rhythm-backend/app/models.py)返回 `create_tasks`、`update_tasks`、`confidence` 和 `source`。为兼容旧客户端，两个数组保留原名，数组元素可表示任务或活动。服务验证类型、权限、时区、参考时刻、允许窗口和时长，限制最多 20 条摘要。服务未配置模型时使用[时间规则](../rhythm-backend/app/time_intent.py)。模型响应无效时返回 502，客户端可优先采用 [BuddyLocalParser](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyLocalParser.swift)。
 4. [BuddyCaptureDraft](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCaptureDraft.swift) 保存可编辑副本。指代不清时请用户选对象，提交前复查目标状态、时段、截止、时长及同批任务冲突。核对页展示期限，在修正页可以设置、取消或切换硬截止。删除逐项确认，开始和继续走专注页。模型输出没有直接写入日历的权限。[录入排程](../rhythm-ios/Rhythm/Views/Buddy/Capture/BuddyCapturePlanning.swift) 先按允许范围和已授权偏好生成预览，确认时重新计算。若时段或采纳依据变化，需再次核对。没有可用空档时，新任务可留待安排，改期保留原安排。
 
@@ -198,7 +198,7 @@ flowchart TD
     Tasks["任务、确认状态和日历忙时"] --> Build
     Pref["有效状态、授权偏好和用时统计"] --> Build
     Ledger["问候记录与用户设置"] --> Build
-    Build -->|理解指令| Parse["ParseContext · 必要的候选任务摘要"]
+    Build -->|理解指令| Parse["ParseContext · 必要的候选任务或活动摘要"]
     Build -->|排程| Plan["PlanningContext · 约束和偏好"]
     Build -->|问候| Ask["ProactiveContext · 时机和额度"]
     Parse -.->|允许远端解析时| API["FastAPI"]
@@ -210,7 +210,7 @@ flowchart TD
 
 | 输出 | 选择规则 | 排除项 |
 | --- | --- | --- |
-| `ParseContext` | 先用动作、关键词、相对时间和当前选中项筛选，优先返回可能的指代对象。沿用最多 20 条的上限，仅有完成期限的目标无需已有任务，传空列表 | 随记、问候历史、健康或情绪原话、整本日历 |
+| `ParseContext` | 先用动作、关键词、相对时间和当前选中项筛选，优先返回可能的指代对象。沿用最多 20 条的上限，仅有完成期限的目标传空列表。已取消和已参加的活动不进入远端候选，泛指推迟仅匹配任务 | 随记、问候历史、健康或情绪原话、整本日历 |
 | `PlanningContext` | 规划范围内的全部相关占用、任务约束、已授权且匹配的偏好、可用的时长估值 | 无关历史、对话原文。排程占用不受解析请求 20 条上限影响 |
 | `ProactiveContext` | 触发事件可信度、是否回顾过、专注状态、下次忙时、免打扰、额度和最近的明确反馈 | 无关任务详情、历史随记正文 |
 
