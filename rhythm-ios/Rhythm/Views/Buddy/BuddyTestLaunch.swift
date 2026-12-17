@@ -11,6 +11,9 @@ extension BuddyStore {
         notificationsEnabled = false
         muteStart = 0
         muteEnd = 0
+        if args.contains("-VoiceOff") { voiceEnabled = false }
+        if args.contains("-VoiceShortcut") { CaptureShortcutRouter.shared.submit(.voice) }
+        if args.contains("-TitleShortcut") { CaptureShortcutRouter.shared.submit(.title("周五写报告")) }
         guard !args.contains("-FirstRun") else { return }
         onboarded = true
         let now = Date()

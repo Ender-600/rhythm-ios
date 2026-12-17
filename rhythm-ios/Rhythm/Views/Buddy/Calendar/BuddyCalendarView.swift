@@ -21,6 +21,7 @@ private enum CalendarPanel: Identifiable {
 
 struct BuddyCalendarView: View {
     @Environment(BuddyStore.self) private var store
+    @Environment(CaptureShortcutRouter.self) private var shortcuts
     @Environment(\.scenePhase) private var phase
     @Environment(\.verticalSizeClass) private var vertical
     @Environment(\.horizontalSizeClass) private var horizontal
@@ -105,6 +106,9 @@ struct BuddyCalendarView: View {
         .onChange(of: filter) { _, value in store.defaults.set(value, forKey: Self.filterKey) }
         .sheet(item: $panel, onDismiss: presentPendingTask) { value in
             sheet(value, items)
+                .overlay(alignment: .bottom) { BuddyMessage() }
+                .onAppear { shortcuts.calendarSheetVisible = true }
+                .onDisappear { shortcuts.calendarSheetVisible = false }
                 .environment(\.locale, Locale(identifier: "zh_CN"))
                 .preferredColorScheme(.light)
                 .presentationBackground(.white)

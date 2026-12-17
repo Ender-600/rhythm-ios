@@ -101,7 +101,7 @@ struct BuddyPermissions: View {
                             return granted
                         }
                     }))
-                BuddyToggle(icon: "mic", title: "语音输入", caption: "点击录音时使用麦克风和语音识别。", isOn: Binding(
+                BuddyToggle(icon: "mic", title: "语音输入", caption: "录入时使用麦克风和语音识别。对 Siri 说「用 Rhythm 记一件事」即可开始。", isOn: Binding(
                     get: { store.voiceEnabled && store.speechService.permissionStatus.canRecord },
                     set: { enable in
                         if !enable { store.voiceEnabled = false; return }

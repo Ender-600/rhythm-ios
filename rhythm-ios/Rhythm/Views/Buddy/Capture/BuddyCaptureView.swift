@@ -1,10 +1,12 @@
 import SwiftUI
 import SwiftData
+import AVFAudio
 
 struct BuddyCaptureView: View {
     let voice: Bool
 
     @Environment(BuddyStore.self) private var store
+    @Environment(CaptureShortcutRouter.self) private var shortcuts
     @Environment(\.scenePhase) private var scenePhase
     @Query(sort: \RhythmTask.windowStart) private var tasks: [RhythmTask]
 
@@ -85,17 +87,15 @@ struct BuddyCaptureView: View {
             }
         }
         .buddyPage()
-        .onAppear {
-            guard !started else { return }
-            started = true
-            text = store.captureDraft
-            if voice { beginRecording() }
+        .onChange(of: shortcuts.pendingID) { _, id in
+            if id != nil { handleLaunch() }
         }
         .onDisappear {
             operation?.cancel()
             if case .listening = step { stopAndPreserve() }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { handleLaunch() }
             if phase == .background, case .listening = step {
                 stopAndPreserve()
                 step = .interrupted("录音已暂停，可以继续编辑草稿。")
@@ -103,6 +103,13 @@ struct BuddyCaptureView: View {
         }
         .onChange(of: speech.isRecording) { _, active in
             if !active, listening { finishRecording() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in
+            guard listening, !finishing,
+                  let raw = event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
+            stopAndPreserve()
+            step = .interrupted("录音被打断了。可以再说一次，或继续编辑草稿。")
         }
         .onChange(of: speech.error?.localizedDescription) { _, error in
             guard error != nil, listening else { return }
@@ -124,6 +131,39 @@ struct BuddyCaptureView: View {
             }
         } message: { _ in
             Text(selected.first?.title ?? "")
+        }
+    }
+
+    private func handleLaunch() {
+        guard scenePhase == .active, case .capture = store.path.last else { return }
+        let first = !started
+        if first {
+            started = true
+            text = store.captureDraft
+        }
+        guard let action = shortcuts.take(phase: scenePhase) else {
+            if first && voice { beginRecording() }
+            return
+        }
+
+        // Consume even a duplicate while asking for permission, listening or
+        // finishing. It must never restart the microphone after the user stops.
+        switch step {
+        case .compose, .interrupted:
+            switch action {
+            case .voice:
+                beginRecording()
+            case .title(let value):
+                let title = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !title.isEmpty, cleaned != title, !cleaned.hasSuffix("\n" + title) {
+                    text = cleaned.isEmpty ? title : cleaned + "\n" + title
+                }
+                step = .compose
+            }
+        case .listening:
+            if case .title = action { store.toast("请先结束当前录音。") }
+        default:
+            store.toast("请先核对当前安排，或返回输入再录音。")
         }
     }
 
@@ -253,7 +293,8 @@ struct BuddyCaptureView: View {
     }
 
     private func beginRecording() {
-        if case .compose = step { priorText = cleaned }
+        guard scenePhase == .active, !speech.hasSession else { return }
+        priorText = cleaned
         guard store.voiceEnabled else {
             step = .interrupted("可以在权限设置中开启语音，或用键盘记录。")
             return

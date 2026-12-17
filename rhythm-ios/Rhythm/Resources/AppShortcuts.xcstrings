@@ -1,0 +1,74 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Add task to ${applicationName}" : {
+      "localizations" : {
+        "en" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Add task to ${applicationName}",
+              "Create task in ${applicationName}"
+            ]
+          }
+        },
+        "zh-Hans" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "在 ${applicationName} 新建任务",
+              "用 ${applicationName} 添加任务"
+            ]
+          }
+        },
+        "zh-Hant" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "在 ${applicationName} 建立任務",
+              "用 ${applicationName} 新增任務"
+            ]
+          }
+        }
+      }
+    },
+    "Add task with ${applicationName}" : {
+      "localizations" : {
+        "en" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Add task with ${applicationName}",
+              "Quick add in ${applicationName}",
+              "New task in ${applicationName}",
+              "Add to ${applicationName}"
+            ]
+          }
+        },
+        "zh-Hans" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "用 ${applicationName} 记一件事",
+              "用 ${applicationName} 开始语音记录",
+              "打开 ${applicationName} 语音记录",
+              "在 ${applicationName} 快速添加"
+            ]
+          }
+        },
+        "zh-Hant" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "用 ${applicationName} 記一件事",
+              "用 ${applicationName} 開始語音記錄",
+              "打開 ${applicationName} 語音記錄",
+              "在 ${applicationName} 快速新增"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

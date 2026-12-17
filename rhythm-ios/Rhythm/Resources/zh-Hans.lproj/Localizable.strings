@@ -1,0 +1,9 @@
+/* QuickAddIntent */
+"Quick Add" = "语音记录";
+"Quick Add Task" = "语音记录";
+"Add a task using voice input" = "打开 Rhythm 语音录入，核对后再保存。";
+
+/* AddTaskWithTitleIntent */
+"Add Task" = "添加任务";
+"Add a task with a specific title" = "用指定的标题打开草稿，核对后再保存。";
+"Task Title" = "任务标题";

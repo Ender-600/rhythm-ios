@@ -32,7 +32,15 @@ final class SpeechService: @unchecked Sendable {
     private var recordingStartTime: Date?
     private var durationTimer: Timer?
     private var sessionID: UUID?
+    var hasSession: Bool { sessionID != nil }
     private var hasInputTap = false
+    private var audioSessionActive = false
+
+    #if DEBUG
+    private let stubVoice = ProcessInfo.processInfo.arguments.contains("-BuddyUITest")
+        && ProcessInfo.processInfo.arguments.contains("-StubVoice")
+    private(set) var stubStartCount = 0
+    #endif
     
     // MARK: - Types
     
@@ -102,6 +110,12 @@ final class SpeechService: @unchecked Sendable {
     // MARK: - Initialization
     
     init() {
+        #if DEBUG
+        if stubVoice {
+            permissionStatus = .authorized
+            return
+        }
+        #endif
         setupRecognizer()
     }
     
@@ -119,6 +133,9 @@ final class SpeechService: @unchecked Sendable {
     
     @MainActor
     func checkPermissions() async {
+        #if DEBUG
+        if stubVoice { return }
+        #endif
         // Check speech recognition
         let speechStatus = SFSpeechRecognizer.authorizationStatus()
         
@@ -149,6 +166,9 @@ final class SpeechService: @unchecked Sendable {
     
     @MainActor
     func requestPermissions() async -> Bool {
+        #if DEBUG
+        if stubVoice { return true }
+        #endif
         // Request speech recognition
         let speechGranted = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { status in
@@ -178,9 +198,21 @@ final class SpeechService: @unchecked Sendable {
     
     @MainActor
     func startRecording(locale: Locale? = nil) async {
-        guard !isRecording else { return }
+        // Reserve the session before either permission prompt can suspend us.
+        guard sessionID == nil, !Task.isCancelled else { return }
         let id = UUID()
         sessionID = id
+        defer {
+            if sessionID == id, !isRecording { sessionID = nil }
+        }
+        #if DEBUG
+        if stubVoice {
+            stubStartCount += 1
+            transcript = "明天看书半小时"
+            isRecording = true
+            return
+        }
+        #endif
         await checkPermissions()
         guard sessionID == id, !Task.isCancelled else { return }
         // Check and request permission if needed
@@ -194,7 +226,6 @@ final class SpeechService: @unchecked Sendable {
                 return
             }
         }
-        guard sessionID == id, !Task.isCancelled else { return }
         let requestedLocale = locale ?? AppConfig.speechLocale
         if requestedLocale != speechRecognizer?.locale {
             speechRecognizer = SFSpeechRecognizer(locale: requestedLocale)
@@ -211,17 +242,24 @@ final class SpeechService: @unchecked Sendable {
         recordingDuration = 0
         
         do {
-            try setupAudioSession()
+            try await Self.activateAudioSession(while: { self.sessionID == id }) {
+                let audio = AVAudioSession.sharedInstance()
+                try audio.setCategory(.record, mode: .measurement, options: [])
+                try audio.setActive(true)
+                self.audioSessionActive = true
+            }
+            guard sessionID == id else { return }
+            try Task.checkCancellation()
             try startAudioEngine(session: id)
             isRecording = true
             recordingStartTime = Date()
             startDurationTimer()
-        } catch let err as SpeechError {
-            cancelRecording()
-            error = err
         } catch {
+            guard sessionID == id else { return }
             cancelRecording()
-            self.error = .recordingFailed(error.localizedDescription)
+            if !Task.isCancelled {
+                self.error = error as? SpeechError ?? .recordingFailed(error.localizedDescription)
+            }
         }
     }
     
@@ -238,9 +276,9 @@ final class SpeechService: @unchecked Sendable {
         }
         recognitionRequest?.endAudio()
         recognitionRequest = nil
-        try? AVAudioSession.sharedInstance().setActive(false)
         for _ in 0..<24 {
-            guard sessionID == session, !Task.isCancelled else { return }
+            guard sessionID == session else { return }
+            if Task.isCancelled { cancelRecording(); return }
             if !transcript.isEmpty || error != nil { break }
             try? await Task.sleep(for: .milliseconds(50))
         }
@@ -272,9 +310,6 @@ final class SpeechService: @unchecked Sendable {
         recognitionTask = nil
         recognitionRequest = nil
         audioEngine = nil
-        
-        // Deactivate audio session
-        try? AVAudioSession.sharedInstance().setActive(false)
     }
     
     @MainActor
@@ -292,8 +327,6 @@ final class SpeechService: @unchecked Sendable {
         recognitionTask = nil
         recognitionRequest = nil
         audioEngine = nil
-        
-        try? AVAudioSession.sharedInstance().setActive(false)
     }
     
     // MARK: - Private Helpers
@@ -306,16 +339,29 @@ final class SpeechService: @unchecked Sendable {
             audioEngine?.inputNode.removeTap(onBus: 0)
             hasInputTap = false
         }
+        if audioSessionActive {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            audioSessionActive = false
+        }
     }
 
-    private func setupAudioSession() throws {
-        let audioSession = AVAudioSession.sharedInstance()
-        
-        do {
-            try audioSession.setCategory(.record, mode: .measurement, options: .duckOthers)
-            try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
-        } catch {
-            throw SpeechError.audioSessionFailed(error.localizedDescription)
+    /// Siri may still own the microphone briefly after foregrounding the app.
+    @MainActor
+    static func activateAudioSession(while isCurrent: () -> Bool, activate: () throws -> Void) async throws {
+        for attempt in 0...2 {
+            guard isCurrent(), !Task.isCancelled else { throw CancellationError() }
+            do {
+                try activate()
+                return
+            } catch {
+                let failure = error as NSError
+                guard attempt < 2, failure.domain == NSOSStatusErrorDomain,
+                      failure.code == AVAudioSession.ErrorCode.siriIsRecording.rawValue ||
+                      failure.code == AVAudioSession.ErrorCode.insufficientPriority.rawValue else {
+                    throw SpeechError.audioSessionFailed(error.localizedDescription)
+                }
+                try await Task.sleep(for: .milliseconds(150))
+            }
         }
     }
     

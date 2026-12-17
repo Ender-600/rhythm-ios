@@ -7,7 +7,7 @@
 //
 
 import AppIntents
-import SwiftUI
+import Foundation
 
 /// App Intent that opens Quick Add and starts voice capture
 /// Can be triggered via Shortcuts or Action Button
@@ -15,16 +15,11 @@ struct QuickAddIntent: AppIntent {
     static var title: LocalizedStringResource = "Quick Add Task"
     static var description = IntentDescription("Add a task using voice input")
     
-    static var openAppWhenRun: Bool = true
+    static let supportedModes: IntentModes = .foreground(.immediate)
     
     @MainActor
     func perform() async throws -> some IntentResult {
-        // Post notification to trigger voice capture
-        NotificationCenter.default.post(
-            name: .quickAddIntentTriggered,
-            object: nil
-        )
-        
+        CaptureShortcutRouter.shared.submit(.voice)
         return .result()
     }
 }
@@ -37,17 +32,11 @@ struct AddTaskWithTitleIntent: AppIntent {
     @Parameter(title: "Task Title")
     var taskTitle: String
     
-    static var openAppWhenRun: Bool = true
+    static let supportedModes: IntentModes = .foreground(.immediate)
     
     @MainActor
     func perform() async throws -> some IntentResult {
-        // Post notification with the title
-        NotificationCenter.default.post(
-            name: .addTaskIntentTriggered,
-            object: nil,
-            userInfo: ["title": taskTitle]
-        )
-        
+        CaptureShortcutRouter.shared.submit(.title(taskTitle))
         return .result()
     }
 }
@@ -78,12 +67,5 @@ struct RhythmShortcuts: AppShortcutsProvider {
             systemImageName: "plus"
         )
     }
-}
-
-// MARK: - Notification Names
-
-extension Notification.Name {
-    static let quickAddIntentTriggered = Notification.Name("quickAddIntentTriggered")
-    static let addTaskIntentTriggered = Notification.Name("addTaskIntentTriggered")
 }
 

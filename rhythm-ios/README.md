@@ -107,7 +107,9 @@ Rhythm/
 ### Data Flow
 
 ```
-SpeechService or keyboard → BuddyCaptureView
+Siri / Shortcuts / Action Button → QuickAddIntent → CaptureShortcutRouter
+    → foreground BuddyCaptureView → SpeechService → editable draft
+Keyboard or AddTaskWithTitleIntent → editable draft
     → LLMService → FastAPI or local parser
     → BuddyCaptureDraft → review type, permission and time
     → BuddyStore → SwiftData → calendar, reminders and AutoPlan
@@ -227,6 +229,7 @@ existing items, and never confirms a draft. Without the opt-in flag it is skippe
 - Item recognition, action targeting, movement permissions and legacy data
 - Event logging
 - Date extensions
+- Shortcut delivery, localized Siri phrases, audio session handoff, repeat triggers and recovery
 
 ## UI/UX Design
 
@@ -253,15 +256,30 @@ existing items, and never confirms a draft. Without the opt-in flag it is skippe
 
 ## Action Button Integration
 
-The app supports iOS Action Button via App Intents:
+On a supported iPhone, open **Settings → Action Button → Shortcut** and choose
+Rhythm’s **Quick Add** (语音记录). You can also run this action in Shortcuts or
+say “Quick add in Rhythm”, “用 Rhythm 记一件事” or “用 Rhythm 开始语音记录” to Siri.
+The [phrase catalog](Rhythm/Resources/AppShortcuts.xcstrings) includes English,
+Simplified Chinese and Traditional Chinese. The app currently transcribes Mandarin.
+**Add Task** (添加任务) opens a text draft without starting the microphone.
 
-1. Open **Settings** → **Action Button**
-2. Select **Shortcut**
-3. Choose **Quick Add** from Rhythm
+Rhythm opens in the foreground. Unlock if prompted and grant microphone and
+speech recognition access. When the listening screen appears, dictate your
+schedule and tap **说好了** to preview it. Saving requires confirmation.
+Repeated triggers during recording leave the session running. From the keyboard
+or interruption screen, trigger again to append to your draft. Returning from
+the background alone never restarts recording.
 
-Or use Siri:
-- "Add task with Rhythm"
-- "Quick add in Rhythm"
+The [simulator tests](RhythmUITests/BuddyShortcutUITests.swift) use simulated
+speech. Check Siri recognition, Action Button assignment, lock screen behavior
+and real audio capture on an iPhone using the [device checklist](../docs/buddy-ios.md#验证).
+
+Both intents use the [immediate foreground mode](https://developer.apple.com/documentation/appintents/appintent/supportedmodes).
+The app keeps the latest launch request in memory until an active capture page
+accepts it. An unclaimed request expires after 30 seconds. The speech service
+uses a recording-only audio session and retries a temporary handoff from Siri
+at most twice. The [audio ducking option](https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/duckothers)
+requires a playback-capable category.
 
 ## Backend and sync
 

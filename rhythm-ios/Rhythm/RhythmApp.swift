@@ -46,15 +46,7 @@ struct RhythmApp: App {
         MainTabView()
             .modelContainer(container)
             .environment(store)
+            .environment(CaptureShortcutRouter.shared)
             .onAppear { store.prepare() }
-            .onReceive(NotificationCenter.default.publisher(for: .quickAddIntentTriggered)) { _ in
-                store.path = [.capture(true)]
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .addTaskIntentTriggered)) { message in
-                if let title = message.userInfo?["title"] as? String {
-                    store.captureDraft = title
-                    store.path = [.capture(false)]
-                }
-            }
     }
 }
