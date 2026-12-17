@@ -319,7 +319,7 @@ final class CalendarService {
 
         event.title = task.title
         event.isAllDay = task.buddyAllDay
-        if task.buddyCalendarEntry { event.location = task.buddyLocation }
+        if task.itemType == .event { event.location = task.buddyLocation }
         event.startDate = start
         event.endDate = Self.exportEnd(for: task, start: start)
         event.notes = calendarNotes(for: task)
@@ -347,7 +347,7 @@ final class CalendarService {
         var result = CalendarExportResult()
 
         for task in tasks {
-            guard task.windowStart != nil, task.status != .done else {
+            guard task.windowStart != nil, task.isActiveItem else {
                 result.skipped += 1
                 continue
             }

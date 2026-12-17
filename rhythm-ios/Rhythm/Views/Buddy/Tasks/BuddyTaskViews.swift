@@ -21,7 +21,9 @@ private struct BuddyTaskScreen: View {
     @Environment(BuddyStore.self) private var store
 
     var body: some View {
-        if let item = store.task(id) {
+        if let item = store.task(id), item.itemType == .event {
+            Color.clear.onAppear { store.showEvent(item) }
+        } else if let item = store.task(id) {
             switch route {
             case .detail: BuddyTaskDetail(item: item)
             case .edit: BuddyTaskPlan(item: item, source: .edit)
@@ -156,7 +158,7 @@ struct BuddyTaskSummary: View {
                     .font(.subheadline).foregroundStyle(BuddyStyle.muted)
             }
             Spacer(minLength: 1)
-            if item.scheduleSource == .manual { Image(systemName: "lock").font(.subheadline) }
+            if item.movePolicy == .fixed { Image(systemName: "lock").font(.subheadline) }
         }.padding(20).buddyPaper()
     }
 }
@@ -202,7 +204,7 @@ private struct BuddyInbox: View {
     @Query private var tasks: [RhythmTask]
 
     private var items: [RhythmTask] {
-        tasks.filter { $0.status != .done && !$0.buddyCalendarEntry && ($0.buddyInbox || $0.windowStart == nil) }
+        tasks.filter { $0.status != .done && $0.itemType == .task && ($0.buddyInbox || $0.windowStart == nil) }
             .sorted {
                 if $0.prioritizationRank != $1.prioritizationRank {
                     return ($0.prioritizationRank ?? .infinity) < ($1.prioritizationRank ?? .infinity)
@@ -305,7 +307,7 @@ private struct BuddyTaskDetail: View {
             BuddyTaskBody {
                 Spacer(minLength: 10)
                 ticket
-                if item.status != .done && store.remember && item.scheduleSource != .manual {
+                if item.status != .done && store.remember && item.movePolicy != .fixed {
                     Button {
                         store.push(.insight(nil))
                     } label: {
@@ -323,7 +325,7 @@ private struct BuddyTaskDetail: View {
                     BuddyPrimary(item.status == .inProgress ? "继续专注" : "开始专注", icon: "play") {
                         store.push(.focus(item.id))
                     }.accessibilityIdentifier("task.focus")
-                    if item.scheduleSource == .manual {
+                    if item.movePolicy == .fixed {
                         BuddySecondary("查看全天安排") { store.showCalendar(item.windowStart ?? .now) }
                     } else {
                         BuddySecondary("晚点再做") { store.push(.snooze(item.id)) }
@@ -340,7 +342,7 @@ private struct BuddyTaskDetail: View {
                 .frame(width: 68, height: 68)
                 .background(BuddyStyle.lemon, in: RoundedRectangle(cornerRadius: 23))
                 .rotationEffect(.degrees(-7))
-            Text(item.status == .done ? "已完成" : item.scheduleSource == .manual ? "时间固定" : "可灵活调整")
+            Text(item.status == .done ? "已完成" : item.movePolicy.label)
                 .font(.subheadline).foregroundStyle(BuddyStyle.muted)
             Text(item.title).font(.system(size: 25, weight: .bold)).multilineTextAlignment(.center)
             GeometryReader { strip in

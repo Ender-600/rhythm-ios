@@ -40,7 +40,7 @@ Rhythm 有两个自然的入口。用户想安排事情时，可以说「今晚�
 
 **当前 Agent 的工作由三部分完成。** 解析服务理解一句指令，iOS 核对并执行操作，本机规则决定怎么找空档、何时显示问候。搭子聊天已有固定分支，后端目前提供单轮意图解析。
 
-本机使用同一张 [RhythmTask](../rhythm-ios/Rhythm/Models/RhythmTask.swift) 表，分别存储 [ItemType、MovePolicy 和 EventOutcome](../rhythm-ios/Rhythm/Models/Enums/ItemType.swift)。任务可开始、暂停、完成或跳过。活动有自己的已安排、已参加、已取消状态。活动起止必须有效，开始后用户才可确认参加，撤回确认可恢复原安排。外部 Apple 日历条目只读。
+本机使用同一张 [RhythmTask](../rhythm-ios/Rhythm/Models/RhythmTask.swift) 表，分别存储 [ItemType、MovePolicy 和 EventOutcome](../rhythm-ios/Rhythm/Models/Enums/ItemType.swift)。任务可开始、暂停、完成或跳过。活动有自己的已安排、已参加、已取消状态。[BuddyStore](../rhythm-ios/Rhythm/Views/Buddy/BuddyStore.swift) 保存前验证活动起止。开始后用户才可确认参加，撤回确认可恢复原安排。活动不会进入任务专注、跳过或完成流程。取消活动会撤销本机提醒，外部 Apple 日历条目和已导出副本保留。见[生命周期测试](../rhythm-ios/RhythmTests/EventLifecycleTests.swift)。
 
 ### 2.1 从一句话到日历
 
@@ -95,7 +95,7 @@ flowchart TD
 | 现有能力 | 已经能做 | 范围与限制 |
 | --- | --- | --- |
 | [首页问候](../rhythm-ios/Rhythm/Views/Buddy/BuddyHome.swift) | [主动策略](../rhythm-ios/Rhythm/Services/ProactivePolicy.swift) 根据硬截止冲突、重要事项真实完成和多次主动推迟选一个话题。检查忙闲、免打扰、同日额度与用户响应 | 首版只在前台首页发起，晚点聊仅在有效期内重新评估 |
-| [本地通知](../rhythm-ios/Rhythm/Services/NotificationScheduler.swift) | 已撤下计划结束问候并清理旧通知。保留用户请求的提醒。[延后提醒](../rhythm-ios/Rhythm/Services/BuddyNotificationRouter.swift)不改变任务时间 | 锁屏主动话题尚未开启 |
+| [本地通知](../rhythm-ios/Rhythm/Services/NotificationScheduler.swift) | 已撤下计划结束问候并清理旧通知。保留用户请求的提醒。活动的开始提醒只打开活动日历详情，旧版通知上的任务操作也会转到该详情。[延后提醒](../rhythm-ios/Rhythm/Services/BuddyNotificationRouter.swift)不改变任务时间 | 锁屏主动话题尚未开启 |
 | [随记和偏好](../rhythm-ios/Rhythm/Views/Buddy/BuddyMemory.swift) | [BuddyNote](../rhythm-ios/Rhythm/Models/BuddyNote.swift) 存本机。[场景偏好](../rhythm-ios/Rhythm/Services/PlanningMemory.swift) 独立记录明确同意的面试后间隔。录入修正或任务编辑中标记面试，在预览选择只改这次或以后沿用。在「我的记忆 → 排程偏好」可调整、暂停、删除 | 目前支持面试这一种场景。原有通用休息设置仍只影响手动点「有点累」 |
 | [专注完成](../rhythm-ios/Rhythm/Views/Buddy/Tasks/BuddyFocusView.swift) | 可修正实际用时、留一句话。[EventLogService](../rhythm-ios/Rhythm/Services/EventLogService.swift) 记录完成、延后、改期等行为 | [FeedbackService](../rhythm-ios/Rhythm/Services/FeedbackService.swift) 在本机关联提案、改期、撤销与完成版本。用户开启历史估时并手动指定系列后才会参考同系列用时 |
 
@@ -151,7 +151,7 @@ flowchart TD
 | 明天下午三点面试 | `event` | `fixed` | 其他事项避开这段时间，可手动改期 |
 | 时间可以商量的聚餐 | `event` | `proposeOnly` | 允许预览候选时间，改期需要确认 |
 
-类型决定可执行的操作，权限决定谁能移动时间。两者各有独立存储字段。活动可能涉及第三方，首版不开放自动移动，收到不支持的 `automatic` 时按固定处理。活动是否参加与任务是否完成分别记录。
+任务状态和活动结果各自独立。活动仅允许从已安排转到已参加或已取消，先恢复为已安排才能更正结果。确认参加记录用户确认结束的时间，不写任务完成时间和用时。类型决定可执行的操作，权限决定谁能移动时间。两者各有独立存储字段。活动可能涉及第三方，首版不开放自动移动，收到不支持的 `automatic` 时按固定处理。活动是否参加与任务是否完成分别记录。
 
 ## 4 Memory
 

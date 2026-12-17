@@ -30,6 +30,8 @@ extension BuddyStore {
     func openReminder(id: UUID?, action: String, category: String) async {
         guard let id else { showCalendar(.now); return }
         guard let item = task(id) else { toast("这件事已经移除了。"); return }
+        // Also intercept task actions left on a notification created by a previous app version.
+        if item.itemType == .event { showEvent(item); return }
         guard item.status != .done else { path = [.detail(id)]; return }
         switch action {
         case "start_task":
@@ -51,7 +53,7 @@ extension BuddyStore {
             showCalendar(item.windowStart ?? .now)
             toast(action == "mark_done" ? "已完成" : "这次先跳过")
         case "need_more_time":
-            path = [.detail(id), item.scheduleSource == .manual ? .edit(id) : .snooze(id)]
+            path = [.detail(id), item.movePolicy == .fixed ? .edit(id) : .snooze(id)]
         default:
             path = [.detail(id)]
         }

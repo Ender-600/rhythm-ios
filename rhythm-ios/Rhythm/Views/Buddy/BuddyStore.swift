@@ -30,6 +30,7 @@ final class BuddyStore {
     private let isolated: Bool
     var path: [BuddyRoute] = []
     var captureDraft = ""
+    var calendarEventID: UUID?
     var calendarDate = Date.now
     var calendarMode = "stacked"
     var calendarDayMode = "single"
@@ -194,7 +195,7 @@ final class BuddyStore {
         }
         let now = Date.now
         let all = (try? context.fetch(FetchDescriptor<RhythmTask>(sortBy: [SortDescriptor(\.windowStart)]))) ?? []
-        let upcoming = all.filter { $0.status != .done && ($0.windowEnd ?? $0.windowStart ?? .distantPast) > now }
+        let upcoming = all.filter { $0.isActiveItem && ($0.windowEnd ?? $0.windowStart ?? .distantPast) > now }
         notificationsRefresh = Task {
             await scheduler.cancelMorningPreview()
             if morningEnabled {
@@ -213,11 +214,42 @@ final class BuddyStore {
     func push(_ route: BuddyRoute) { path.append(route) }
     func back() { if !path.isEmpty { path.removeLast() } }
     func showCalendar(_ date: Date, mode: String = "single") {
+        calendarEventID = nil
         calendarDate = date
         calendarMode = mode
         if ["single","multi","agenda"].contains(mode) { calendarDayMode = mode }
         if ["compact","stacked","details","monthList"].contains(mode) { calendarMonthMode = mode }
         path = [.calendar]
+    }
+
+    func showEvent(_ item: RhythmTask) {
+        guard item.itemType == .event else { return }
+        showCalendar(item.windowStart ?? .now)
+        calendarEventID = item.id
+    }
+
+    /// Participation is a local fact. Changing it never edits the Apple copy.
+    @discardableResult
+    func setEventOutcome(_ outcome: EventOutcome, for item: RhythmTask, now: Date = .now) -> Bool {
+        guard task(item.id) === item, item.recordEventOutcome(outcome, now: now) else {
+            toast("活动状态已变化，或还没有开始。")
+            return false
+        }
+        do { try context.save() } catch {
+            context.rollback()
+            toast("活动状态未能保存，请重试。")
+            return false
+        }
+        if outcome != .scheduled {
+            notificationScheduler.cancelNotifications(for: item.id)
+        } else {
+            Task { [weak self] in
+                guard let self, item.modelContext != nil else { return }
+                await notificationScheduler.rescheduleNotifications(for: item)
+            }
+        }
+        autoPlanService.requestReplan()
+        return true
     }
 
     func task(_ id: UUID) -> RhythmTask? {
@@ -243,6 +275,11 @@ final class BuddyStore {
     }
 
     @discardableResult func save(_ tasks: [RhythmTask], created: Bool = false) -> Bool {
+        guard tasks.allSatisfy({ $0.itemType == .task || ($0.isValidEventSlot && !$0.buddyInbox) }) else {
+            context.rollback()
+            toast("请为活动设置有效的开始和结束时间。")
+            return false
+        }
         let inserted = Set(context.insertedModelsArray.compactMap { ($0 as? RhythmTask)?.id })
         for task in tasks {
             if created && task.modelContext == nil { context.insert(task) }
@@ -255,12 +292,12 @@ final class BuddyStore {
             return false
         }
         for task in tasks {
-            if created || inserted.contains(task.id) { eventLogService.logTaskCreated(task) }
-            if task.status == .done {
+            if task.itemType == .task && (created || inserted.contains(task.id)) { eventLogService.logTaskCreated(task) }
+            if task.itemType == .task && task.status == .done {
                 if task.skippedAt != nil { feedback.skip(task) }
                 else { feedback.complete(task) }
             }
-            if !isolated, exportEnabled, task.windowStart != nil, task.status != .done,
+            if !isolated, exportEnabled, task.windowStart != nil, task.isActiveItem,
                task.appleCalendarEventIdentifier == nil || calendarService.accessLevel.canRead {
                 do {
                     try calendarService.upsertCalendarEvent(for: task)
@@ -283,6 +320,7 @@ final class BuddyStore {
         let exported = task.appleCalendarEventIdentifier != nil
         // SwiftData's undo stack cannot reliably snapshot cascading schedule changes.
         // Keep the data for this one task only while the undo affordance is visible.
+        let snapshotType = task.itemType
         let snapshot = BuddyTaskSnapshot(task)
         context.delete(task)
         do {
@@ -293,7 +331,7 @@ final class BuddyStore {
             return
         }
         notificationScheduler.cancelNotifications(for: id)
-        eventLogService.log(.taskDeleted, taskId: id)
+        if snapshotType == .task { eventLogService.log(.taskDeleted, taskId: id) }
         showCalendar(date)
         toast(exported ? "已从 Rhythm 移除，系统日历保留原记录" : "已移除日程")
         undoDeletion = { [weak self] in

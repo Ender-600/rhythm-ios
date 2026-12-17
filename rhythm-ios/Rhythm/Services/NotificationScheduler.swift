@@ -201,7 +201,7 @@ final class NotificationScheduler: @unchecked Sendable {
     
     /// Schedule window start notification (invite style)
     func scheduleWindowStart(for task: RhythmTask) async {
-        guard isAuthorized, let windowStart = task.windowStart else { return }
+        guard isAuthorized, task.isActiveItem, let windowStart = task.windowStart else { return }
         
         // Schedule notification a few minutes before window starts
         let notificationTime = windowStart.addingTimeInterval(
@@ -211,16 +211,17 @@ final class NotificationScheduler: @unchecked Sendable {
         guard notificationTime > Date(), allowed(notificationTime) else { return }
         
         let content = UNMutableNotificationContent()
-        content.title = "准备开始「\(task.title)」吗？"
-        
-        if let openingAction = task.openingAction {
+        content.title = task.itemType == .event ? "活动即将开始" : "准备开始「\(task.title)」吗？"
+        if task.itemType == .event {
+            content.body = "轻点查看日程。"
+        } else if let openingAction = task.openingAction {
             content.body = "第一步是\(openingAction)"
         } else {
             content.body = "快到时间了，准备好就开始吧。"
         }
         
         content.sound = playSounds ? .default : nil
-        content.categoryIdentifier = NotificationType.windowStart.categoryIdentifier
+        if task.itemType == .task { content.categoryIdentifier = NotificationType.windowStart.categoryIdentifier }
         content.userInfo = ["taskId": task.id.uuidString]
         
         let trigger = UNTimeIntervalNotificationTrigger(
@@ -261,13 +262,13 @@ final class NotificationScheduler: @unchecked Sendable {
     
     /// Schedule snooze reminder
     func scheduleSnoozeReminder(for task: RhythmTask, at time: Date) async {
-        guard allowed(time), time > Date() else { return }
+        guard task.itemType == .task, allowed(time), time > Date() else { return }
         
         let content = UNMutableNotificationContent()
         content.title = "再看看「\(task.title)」吗？"
         content.body = "休息结束了，要继续吗？"
         content.sound = playSounds ? .default : nil
-        content.categoryIdentifier = NotificationType.windowStart.categoryIdentifier
+        if task.itemType == .task { content.categoryIdentifier = NotificationType.windowStart.categoryIdentifier }
         content.userInfo = ["taskId": task.id.uuidString]
         
         let trigger = UNTimeIntervalNotificationTrigger(
@@ -325,7 +326,7 @@ final class NotificationScheduler: @unchecked Sendable {
         guard !isolated else { return }
         cancelNotifications(for: task.id)
         
-        if task.status != .done && !task.buddyAllDay && !task.buddyInbox {
+        if task.isActiveItem && !task.buddyAllDay && !task.buddyInbox {
             await scheduleWindowStart(for: task)
         }
     }
